@@ -117,19 +117,10 @@ export interface UserSearchResult {
   relation: FriendRelation;
 }
 
-export interface TeamAccountInput {
-  fullName: string;
-  email: string;
-  password: string;
-  role: Exclude<Role, "owner">;
-}
-
-export interface TeamAccount {
-  id: ID;
+export interface ProfileInput {
   name: string;
-  email: string;
-  role: Role;
-  kind: "team";
+  title?: string;
+  avatarColor?: string;
 }
 
 export interface Project {
@@ -341,8 +332,13 @@ export interface Repository {
   deleteAttachment(attachmentId: ID): Promise<void>;
   markNotificationsRead(ids: ID[]): Promise<void>;
   markAllNotificationsRead(): Promise<void>;
-  updateMemberRole(workspaceId: ID, memberId: ID, role: Role): Promise<void>;
-  inviteMembers(workspaceId: ID, input: InviteInput): Promise<void>;
+  createProfile(workspaceId: ID, input: ProfileInput): Promise<Member>;
+  updateProfile(
+    profileId: ID,
+    patch: Partial<Pick<Member, "name" | "title" | "avatarColor">>,
+  ): Promise<void>;
+  deleteProfile(profileId: ID): Promise<void>;
+  switchProfile(profileId: ID): Promise<void>;
   listFriends(): Promise<FriendsOverview>;
   searchUsers(query: string): Promise<UserSearchResult[]>;
   sendFriendRequest(target: { userId?: ID; email?: string }): Promise<void>;
@@ -350,11 +346,6 @@ export interface Repository {
   declineFriendRequest(friendshipId: ID): Promise<void>;
   removeFriend(friendshipId: ID): Promise<void>;
   inviteFriendToProject(projectId: ID, userId: ID): Promise<void>;
-  createTeamAccount(
-    workspaceId: ID,
-    input: TeamAccountInput,
-  ): Promise<TeamAccount>;
-  updateTeamAccountPassword(teamUserId: ID, password: string): Promise<void>;
   updateLabel(labelId: ID, patch: Partial<Pick<Label, "name" | "color">>): Promise<void>;
   createLabel(workspaceId: ID, name: string, color: string): Promise<Label>;
 }

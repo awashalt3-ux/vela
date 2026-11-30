@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { getDb, transaction } from "@/lib/server/db";
-import {
-  createTeamAccount as createTeamAccountAuth,
-  requireUser,
-  updateTeamAccountPassword as updateTeamAccountPasswordAuth,
-  type AuthUser,
-} from "@/lib/server/auth";
+import { requireUser, switchActiveProfile, type AuthUser } from "@/lib/server/auth";
 import { ApiError } from "@/lib/server/errors";
+import {
+  AVATAR_COLORS,
+  DEFAULT_LABELS,
+  DEFAULT_STATUSES,
+} from "@/lib/server/defaults";
 import {
   LIMITS,
   asDateColumn,
@@ -21,7 +21,7 @@ import {
   requireString,
   sanitizeMimeType,
 } from "@/lib/server/validation";
-import { can, projectKeyFromName, slugify } from "@/lib/utils";
+import { projectKeyFromName, slugify, type Capability } from "@/lib/utils";
 import type {
   Activity,
   ActivityAction,
@@ -34,7 +34,6 @@ import type {
   FriendRequest,
   FriendsOverview,
   ID,
-  InviteInput,
   Label,
   Member,
   NotificationItem,
@@ -44,12 +43,11 @@ import type {
   ProjectIconName,
   ProjectStatus,
   Repository,
+  ProfileInput,
   Role,
   Status,
   StatusCategory,
   Task,
-  TeamAccount,
-  TeamAccountInput,
   UpdateTaskInput,
   UserSearchResult,
   Workspace,
@@ -58,28 +56,6 @@ import type {
 } from "@/lib/types";
 
 const MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024;
-
-const DEFAULT_STATUSES: Array<[
-  string,
-  StatusCategory,
-  string,
-  number,
-]> = [
-  ["Backlog", "backlog", "#8f919a", 0],
-  ["À faire", "unstarted", "#3b82f6", 1],
-  ["En cours", "started", "#e0a11b", 2],
-  ["En revue", "started", "#8b5cf6", 3],
-  ["Terminé", "completed", "#2f9e6e", 4],
-];
-
-const DEFAULT_LABELS: Array<[string, string]> = [
-  ["Design", "#8b5cf6"],
-  ["Frontend", "#3b82f6"],
-  ["Bug", "#ef4444"],
-  ["Recherche", "#14b8a6"],
-  ["Contenu", "#f59e0b"],
-  ["Infra", "#64748b"],
-];
 
 const PRIORITY_LABELS: Record<Priority, string> = {
   urgent: "Urgente",
@@ -108,13 +84,6 @@ interface MemberRow {
   joined_at: string;
   kind: "personal" | "team";
   managed_by: string | null;
-}
-
-interface InviteRow {
-  id: string;
-  email: string;
-  role: Role;
-  created_at: string;
 }
 
 interface ProjectRow {
@@ -246,8 +215,6 @@ const PROJECT_STATUSES: readonly ProjectStatus[] = [
   "archived",
 ] as const;
 
-const ROLES: readonly Role[] = ["owner", "admin", "member", "viewer"] as const;
-
 const PLANS = ["Free", "Pro", "Business"] as const;
 
 function placeholders(count: number) {
@@ -277,22 +244,6 @@ function mapMember(row: MemberRow): Member {
     managedBy: row.managed_by ?? null,
     status: "active",
     joinedAt: row.joined_at,
-  };
-}
-
-function mapInvite(row: InviteRow): Member {
-  const local = row.email.split("@")[0].replace(/[._-]+/g, " ");
-  return {
-    id: `invite_${row.id}`,
-    name: local || row.email,
-    email: row.email,
-    title: "Invitation en attente",
-    role: row.role,
-    avatarColor: "slate",
-    kind: "personal",
-    managedBy: null,
-    status: "invited",
-    joinedAt: row.created_at,
   };
 }
 
@@ -448,13 +399,11 @@ async function requireMembership(workspaceId: ID, user: AuthUser) {
 async function requireCapability(
   workspaceId: ID,
   user: AuthUser,
-  capability: Parameters<typeof can>[1],
+  _capability: Capability,
 ) {
-  const role = await requireMembership(workspaceId, user);
-  if (!can(role, capability)) {
-    throw new ApiError(403, "Votre rôle ne permet pas cette action.");
-  }
-  return role;
+  // Accès partagé : chaque profil de l'espace dispose des mêmes droits.
+  await requireMembership(workspaceId, user);
+  return "owner" as Role;
 }
 
 /**
@@ -562,6 +511,39 @@ async function currentUser() {
   return requireUser();
 }
 
+/**
+ * Supprime un profil en réattribuant d'abord ses contenus à un autre profil.
+ * Les clés étrangères `created_by`, `author_id` et `uploaded_by` sont en
+ * cascade : sans ce transfert, les tâches du profil disparaîtraient avec lui.
+ */
+async function deleteProfileWithFallback(profileId: ID, replacementId: ID) {
+  const db = getDb();
+  await transaction(async () => {
+    await db
+      .prepare("update tasks set created_by = ? where created_by = ?")
+      .run(replacementId, profileId);
+    await db
+      .prepare("update tasks set assignee_id = null where assignee_id = ?")
+      .run(profileId);
+    await db
+      .prepare("update comments set author_id = ? where author_id = ?")
+      .run(replacementId, profileId);
+    await db
+      .prepare("update attachments set uploaded_by = ? where uploaded_by = ?")
+      .run(replacementId, profileId);
+    await db
+      .prepare("update projects set lead_id = null where lead_id = ?")
+      .run(profileId);
+    await db
+      .prepare("update notifications set actor_id = null where actor_id = ?")
+      .run(profileId);
+    await db
+      .prepare("update activities set actor_id = null where actor_id = ?")
+      .run(profileId);
+    await db.prepare("delete from users where id = ?").run(profileId);
+  });
+}
+
 export const serverRepository: Repository = {
   async listWorkspaces(): Promise<WorkspaceSummary[]> {
     const user = await currentUser();
@@ -613,19 +595,7 @@ export const serverRepository: Repository = {
          order by m.joined_at asc`,
       )
       .all(workspace.id) as unknown as MemberRow[];
-    const inviteRows = await db
-      .prepare(
-        `select id, email, role, created_at
-         from workspace_invites
-         where workspace_id = ? and accepted_at is null
-         order by created_at asc`,
-      )
-      .all(workspace.id) as unknown as InviteRow[];
-
-    const members = [
-      ...memberRows.map(mapMember),
-      ...inviteRows.map(mapInvite),
-    ];
+    const members = memberRows.map(mapMember);
 
     const projectRows = await db
       .prepare(
@@ -1634,158 +1604,166 @@ export const serverRepository: Repository = {
       .run(nowISO(), user.id);
   },
 
-  async updateMemberRole(
-    workspaceId: ID,
-    memberId: ID,
-    role: Role,
-  ): Promise<void> {
+  async createProfile(workspaceId: ID, input: ProfileInput): Promise<Member> {
     const user = await currentUser();
-    const actorRole = await requireCapability(workspaceId, user, "member:manage");
-    const nextRole = enumValue(role, ROLES, "rôle");
-    const db = await getDb();
+    await requireMembership(workspaceId, user);
 
-    if (memberId.startsWith("invite_")) {
-      if (nextRole === "owner") {
-        throw new ApiError(
-          403,
-          "Une invitation ne peut pas accorder le rôle de propriétaire.",
-        );
-      }
-      const inviteId = memberId.replace("invite_", "");
-      await db.prepare(
-        "update workspace_invites set role = ? where id = ? and workspace_id = ?",
-      ).run(nextRole, inviteId, workspaceId);
-      return;
-    }
+    const record = (input ?? {}) as {
+      name?: unknown;
+      title?: unknown;
+      avatarColor?: unknown;
+    };
+    const name = requireString(record.name, "nom", 1, LIMITS.name);
+    const title =
+      optionalString(record.title, "fonction", LIMITS.shortText).trim() ||
+      "Membre";
+    const avatarColor = optionalEnumValue(
+      record.avatarColor,
+      AVATAR_COLORS,
+      "couleur",
+      "indigo",
+    );
 
-    if (memberId === user.id) {
-      throw new ApiError(400, "Vous ne pouvez pas modifier votre propre rôle.");
-    }
-
-    const member = await db
-      .prepare(
-        "select role from workspace_members where workspace_id = ? and user_id = ?",
-      )
-      .get(workspaceId, memberId) as unknown as { role: Role } | undefined;
-    if (!member) throw new ApiError(404, "Membre introuvable.");
-
-    // Only an owner may touch another owner or grant the owner role. Without
-    // this, an admin could promote an accomplice (or demote an owner when
-    // several exist) and escalate to full control of the workspace.
-    if (actorRole !== "owner") {
-      if (member.role === "owner") {
-        throw new ApiError(
-          403,
-          "Un administrateur ne peut pas modifier un propriétaire.",
-        );
-      }
-      if (nextRole === "owner") {
-        throw new ApiError(
-          403,
-          "Seul un propriétaire peut nommer un autre propriétaire.",
-        );
-      }
-    }
-
-    if (member.role === "owner" && nextRole !== "owner") {
-      const owners = await db
-        .prepare(
-          "select count(*) as count from workspace_members where workspace_id = ? and role = 'owner'",
-        )
-        .get(workspaceId) as unknown as { count: number };
-      if (Number(owners.count) <= 1) {
-        throw new ApiError(
-          400,
-          "L'espace de travail doit conserver un propriétaire.",
-        );
-      }
-    }
+    const id = randomUUID();
+    const timestamp = nowISO();
+    const email = `profil-${id.slice(0, 8)}@vela.local`;
 
     await transaction(async () => {
-      await db.prepare(
-        "update workspace_members set role = ? where workspace_id = ? and user_id = ?",
-      ).run(nextRole, workspaceId, memberId);
+      await getDb()
+        .prepare(
+          `insert into users
+             (id, email, full_name, title, avatar_color, password_hash, kind, created_at, updated_at)
+           values (?, ?, ?, ?, ?, '!shared-access', 'personal', ?, ?)`,
+        )
+        .run(id, email, name, title, avatarColor, timestamp, timestamp);
+
+      await getDb()
+        .prepare(
+          `insert into workspace_members
+             (id, workspace_id, user_id, role, joined_at)
+           values (?, ?, ?, 'owner', ?)`,
+        )
+        .run(randomUUID(), workspaceId, id, timestamp);
+
       await insertActivity({
         workspaceId,
         actorId: user.id,
-        action: "updated",
-        field: "rôle",
-        fromValue: member.role,
-        toValue: nextRole,
-      });
-      await insertNotification({
-        workspaceId,
-        recipientId: memberId,
-        actorId: user.id,
-        type: "system",
-        title: `Votre rôle a été modifié par ${await memberName(user.id)}`,
-        body: `Nouveau rôle : ${nextRole}`,
+        action: "created",
+        field: "profil",
+        toValue: name,
       });
     });
+
+    return {
+      id,
+      name,
+      email,
+      title,
+      role: "owner",
+      avatarColor,
+      kind: "personal",
+      managedBy: null,
+      status: "active",
+      joinedAt: timestamp,
+    };
   },
 
-  async inviteMembers(workspaceId: ID, input: InviteInput): Promise<void> {
+  async updateProfile(
+    profileId: ID,
+    patch: Partial<Pick<Member, "name" | "title" | "avatarColor">>,
+  ): Promise<void> {
     const user = await currentUser();
-    await requireCapability(workspaceId, user, "member:manage");
-    const db = await getDb();
+    const db = getDb();
+    const membership = await db
+      .prepare(
+        `select theirs.workspace_id
+         from workspace_members mine
+         join workspace_members theirs on theirs.workspace_id = mine.workspace_id
+         where mine.user_id = ? and theirs.user_id = ?
+         limit 1`,
+      )
+      .get<{ workspace_id: string }>(user.id, profileId);
+    if (!membership) throw new ApiError(404, "Profil introuvable.");
 
-    const record = (input ?? {}) as { emails?: unknown; role?: unknown };
-    if (!Array.isArray(record.emails)) {
-      throw new ApiError(400, "La liste des invitations est invalide.");
+    const fields: string[] = [];
+    const values: Array<string | null> = [];
+    const cleanPatch = (patch ?? {}) as {
+      name?: unknown;
+      title?: unknown;
+      avatarColor?: unknown;
+    };
+
+    if (cleanPatch.name !== undefined) {
+      fields.push("full_name = ?");
+      values.push(requireString(cleanPatch.name, "nom", 1, LIMITS.name));
     }
-    const requestedRole = optionalEnumValue(
-      record.role,
-      ROLES,
-      "rôle",
-      "member",
-    );
-    const role = requestedRole === "owner" ? "admin" : requestedRole;
-
-    const emails = Array.from(
-      new Set(
-        record.emails
-          .filter((email): email is string => typeof email === "string")
-          .map((email) => email.trim().toLowerCase())
-          .filter(
-            (email) =>
-              email.length <= LIMITS.email &&
-              /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
-          ),
-      ),
-    ).slice(0, LIMITS.invitesPerRequest);
-    if (!emails.length) return;
-
-    const existing = new Set(
-      (
-        await db
-          .prepare(
-            `select u.email
-             from workspace_members m
-             join users u on u.id = m.user_id
-             where m.workspace_id = ?`,
-          )
-          .all<{ email: string }>(workspaceId)
-      ).map((row) => row.email.toLowerCase()),
-    );
-
-    const inviteEmail = await db.prepare(
-      `insert into workspace_invites
-         (id, workspace_id, email, role, invited_by, created_at)
-       values (?, ?, ?, ?, ?, ?)
-       on conflict (workspace_id, email) do nothing`,
-    );
-    const timestamp = nowISO();
-    for (const email of emails) {
-      if (existing.has(email)) continue;
-      await inviteEmail.run(
-        randomUUID(),
-        workspaceId,
-        email,
-        role,
-        user.id,
-        timestamp,
+    if (cleanPatch.title !== undefined) {
+      fields.push("title = ?");
+      values.push(
+        optionalString(cleanPatch.title, "fonction", LIMITS.shortText).trim() ||
+          "Membre",
       );
     }
+    if (cleanPatch.avatarColor !== undefined) {
+      fields.push("avatar_color = ?");
+      values.push(
+        enumValue(cleanPatch.avatarColor, AVATAR_COLORS, "couleur"),
+      );
+    }
+    if (!fields.length) return;
+
+    fields.push("updated_at = ?");
+    values.push(nowISO(), profileId);
+    await db
+      .prepare(`update users set ${fields.join(", ")} where id = ?`)
+      .run(...values);
+  },
+
+  async deleteProfile(profileId: ID): Promise<void> {
+    const user = await currentUser();
+    const db = getDb();
+    const membership = await db
+      .prepare(
+        `select theirs.workspace_id
+         from workspace_members mine
+         join workspace_members theirs on theirs.workspace_id = mine.workspace_id
+         where mine.user_id = ? and theirs.user_id = ?
+         limit 1`,
+      )
+      .get<{ workspace_id: string }>(user.id, profileId);
+    if (!membership) throw new ApiError(404, "Profil introuvable.");
+
+    const count = await db
+      .prepare(
+        "select count(*) as count from workspace_members where workspace_id = ?",
+      )
+      .get<{ count: number }>(membership.workspace_id);
+    if (Number(count?.count ?? 0) <= 1) {
+      throw new ApiError(400, "Il faut conserver au moins un profil.");
+    }
+
+    // Le contenu du profil supprimé est rattaché à un autre profil pour éviter
+    // que les tâches et commentaires ne disparaissent avec lui.
+    let replacementId = user.id;
+    if (profileId === user.id) {
+      const fallback = await db
+        .prepare(
+          `select user_id from workspace_members
+           where workspace_id = ? and user_id != ?
+           order by joined_at asc limit 1`,
+        )
+        .get<{ user_id: string }>(membership.workspace_id, profileId);
+      if (!fallback) {
+        throw new ApiError(400, "Il faut conserver au moins un profil.");
+      }
+      replacementId = fallback.user_id;
+    }
+
+    await deleteProfileWithFallback(profileId, replacementId);
+  },
+
+  async switchProfile(profileId: ID): Promise<void> {
+    await switchActiveProfile(profileId);
   },
 
   async listFriends(): Promise<FriendsOverview> {
@@ -2070,50 +2048,6 @@ export const serverRepository: Repository = {
         projectId: project.id,
       });
     }
-  },
-
-  async createTeamAccount(
-    workspaceId: ID,
-    input: TeamAccountInput,
-  ): Promise<TeamAccount> {
-    const user = await currentUser();
-    const account = await createTeamAccountAuth({
-      actor: user,
-      workspaceId,
-      fullName: typeof input?.fullName === "string" ? input.fullName : "",
-      email: typeof input?.email === "string" ? input.email : "",
-      password: typeof input?.password === "string" ? input.password : "",
-      role:
-        input?.role === "admin" || input?.role === "viewer"
-          ? input.role
-          : "member",
-    });
-
-    const membership = await getDb()
-      .prepare(
-        "select role from workspace_members where workspace_id = ? and user_id = ?",
-      )
-      .get<{ role: Role }>(workspaceId, account.id);
-
-    return {
-      id: account.id,
-      name: account.fullName,
-      email: account.email,
-      role: membership?.role ?? "member",
-      kind: "team",
-    };
-  },
-
-  async updateTeamAccountPassword(
-    teamUserId: ID,
-    password: string,
-  ): Promise<void> {
-    const user = await currentUser();
-    await updateTeamAccountPasswordAuth({
-      actor: user,
-      teamUserId,
-      password: typeof password === "string" ? password : "",
-    });
   },
 
   async updateLabel(

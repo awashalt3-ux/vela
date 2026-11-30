@@ -1,16 +1,25 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE } from "@/lib/session";
+import { GATE_COOKIE } from "@/lib/session";
 
 export function proxy(request: NextRequest) {
-  const hasSession = request.cookies.has(SESSION_COOKIE);
+  const unlocked = request.cookies.has(GATE_COOKIE);
   const path = request.nextUrl.pathname;
-  const isProtected =
-    path.startsWith("/w/") || path === "/onboarding" || path === "/";
 
-  if (!hasSession && isProtected) {
+  if (path === "/unlock") {
+    if (unlocked) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
+    return NextResponse.next();
+  }
+
+  const isProtected = path.startsWith("/w/") || path === "/";
+  if (!unlocked && isProtected) {
     const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    url.searchParams.set("next", path);
+    url.pathname = "/unlock";
+    url.search = "";
     return NextResponse.redirect(url);
   }
 

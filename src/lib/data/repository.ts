@@ -6,14 +6,12 @@ import type {
   CreateWorkspaceInput,
   FriendsOverview,
   ID,
-  InviteInput,
   Label,
+  Member,
+  ProfileInput,
   Project,
   Repository,
-  Role,
   Task,
-  TeamAccount,
-  TeamAccountInput,
   UpdateTaskInput,
   UserSearchResult,
   Workspace,
@@ -33,9 +31,9 @@ async function call<T>(method: string, ...args: unknown[]): Promise<T> {
 
   if (response.status === 401) {
     if (typeof window !== "undefined") {
-      window.location.replace("/login");
+      window.location.replace("/unlock");
     }
-    throw new Error("Session expirée. Reconnectez-vous.");
+    throw new Error("Accès verrouillé. Saisissez le mot de passe.");
   }
 
   const payload = (await response.json().catch(() => ({}))) as {
@@ -147,16 +145,23 @@ export const repository: Repository = {
     return call("markAllNotificationsRead");
   },
 
-  updateMemberRole(
-    workspaceId: ID,
-    memberId: ID,
-    role: Role,
-  ): Promise<void> {
-    return call("updateMemberRole", workspaceId, memberId, role);
+  createProfile(workspaceId: ID, input: ProfileInput): Promise<Member> {
+    return call("createProfile", workspaceId, input);
   },
 
-  inviteMembers(workspaceId: ID, input: InviteInput): Promise<void> {
-    return call("inviteMembers", workspaceId, input);
+  updateProfile(
+    profileId: ID,
+    patch: Partial<Pick<Member, "name" | "title" | "avatarColor">>,
+  ): Promise<void> {
+    return call("updateProfile", profileId, patch);
+  },
+
+  deleteProfile(profileId: ID): Promise<void> {
+    return call("deleteProfile", profileId);
+  },
+
+  switchProfile(profileId: ID): Promise<void> {
+    return call("switchProfile", profileId);
   },
 
   listFriends(): Promise<FriendsOverview> {
@@ -185,17 +190,6 @@ export const repository: Repository = {
 
   inviteFriendToProject(projectId: ID, userId: ID): Promise<void> {
     return call("inviteFriendToProject", projectId, userId);
-  },
-
-  createTeamAccount(
-    workspaceId: ID,
-    input: TeamAccountInput,
-  ): Promise<TeamAccount> {
-    return call("createTeamAccount", workspaceId, input);
-  },
-
-  updateTeamAccountPassword(teamUserId: ID, password: string): Promise<void> {
-    return call("updateTeamAccountPassword", teamUserId, password);
   },
 
   updateLabel(

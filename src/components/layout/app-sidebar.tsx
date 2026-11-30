@@ -10,7 +10,7 @@ import {
   Inbox,
   LayoutDashboard,
   ListChecks,
-  LogOut,
+  Lock,
   Plus,
   Settings2,
   UserPlus,
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import type { Member } from "@/lib/types";
 import {
   useWorkspace,
   useWorkspaceUI,
@@ -25,6 +26,7 @@ import {
 import {
   useCreateWorkspace,
   useFriendsQuery,
+  useSwitchProfile,
   useWorkspacesQuery,
 } from "@/lib/data/queries";
 import { useQueryClient } from "@tanstack/react-query";
@@ -34,7 +36,7 @@ import { UserAvatar } from "@/components/common/user-avatar";
 import { ThemeLogo } from "@/components/theme/theme-logo";
 import { ProjectContextMenu } from "@/components/projects/project-context-menu";
 import { FriendsDialog } from "@/components/friends/friends-dialog";
-import { ROLE_META } from "@/lib/utils";
+import { ProfileDialog } from "@/components/profiles/profile-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -61,7 +63,6 @@ export function AppSidebar() {
     snapshot,
     workspace,
     currentUser,
-    role,
     activeProjects,
     activeMembers,
     tasks,
@@ -79,10 +80,12 @@ export function AppSidebar() {
   const { data: workspaces } = useWorkspacesQuery();
   const { data: friends } = useFriendsQuery();
   const createWorkspace = useCreateWorkspace();
+  const switchProfile = useSwitchProfile();
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const [friendsOpen, setFriendsOpen] = useState(false);
+  const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const [workspaceName, setWorkspaceName] = useState("");
 
   const base = `/w/${workspace.slug}`;
@@ -121,6 +124,22 @@ export function AppSidebar() {
     router.push(`/w/${created.slug}`);
   }
 
+  async function activateProfile(member: Member) {
+    if (member.id === currentUser.id || switchProfile.isPending) return;
+    try {
+      await switchProfile.mutateAsync(member.id);
+      toast.success(`Profil actif : ${member.name}`);
+    } catch {
+      // Erreur affichée globalement.
+    }
+  }
+
+  async function lockAccess() {
+    await fetch("/api/gate", { method: "DELETE" });
+    queryClient.clear();
+    router.replace("/unlock");
+  }
+
   return (
     <>
       {sidebarOpen ? (
@@ -151,7 +170,7 @@ export function AppSidebar() {
                     {workspace.name}
                   </span>
                   <span className="truncate text-[10.5px] text-subtle">
-                    {workspace.plan} · {activeMembers.length} membres
+                    {workspace.plan} · {activeMembers.length} profils
                   </span>
                 </span>
                 <ChevronsUpDown className="size-3.5 shrink-0 text-subtle" />
@@ -354,7 +373,7 @@ export function AppSidebar() {
                     {currentUser.name}
                   </span>
                   <span className="truncate text-[10px] text-subtle">
-                    {ROLE_META[role].label}
+                    {currentUser.title || "Profil"}
                   </span>
                 </span>
                 <ChevronsUpDown className="size-3.5 text-subtle" />
@@ -373,20 +392,48 @@ export function AppSidebar() {
                     {currentUser.name}
                   </div>
                   <div className="truncate text-[10.5px] text-subtle">
-                    {currentUser.email}
+                    {currentUser.title || "Profil"}
                   </div>
                 </div>
               </div>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Changer de profil</DropdownMenuLabel>
+              {activeMembers.map((member) => {
+                const isActive = member.id === currentUser.id;
+                return (
+                  <DropdownMenuItem
+                    key={member.id}
+                    disabled={isActive}
+                    onSelect={() => void activateProfile(member)}
+                    className="gap-2"
+                  >
+                    <UserAvatar member={member} size={20} />
+                    <span className="flex-1 truncate">{member.name}</span>
+                    {isActive ? (
+                      <Check className="size-3.5 text-primary" strokeWidth={2.4} />
+                    ) : null}
+                  </DropdownMenuItem>
+                );
+              })}
+              <DropdownMenuItem
+                onSelect={() => {
+                  closeMobile();
+                  setProfileDialogOpen(true);
+                }}
+              >
+                <UserPlus />
+                Nouveau profil
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => router.push(settingsHref)}>
                 <Settings2 />
                 Paramètres
               </DropdownMenuItem>
               <DropdownMenuItem
-                onSelect={() => router.push(`${settingsHref}?tab=members`)}
+                onSelect={() => router.push(`${settingsHref}?tab=profiles`)}
               >
-                <UserPlus />
-                Inviter des membres
+                <UsersRound />
+                Gérer les profils
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
@@ -407,15 +454,9 @@ export function AppSidebar() {
                 Mes tâches
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={async () => {
-                  await fetch("/api/auth/logout", { method: "POST" });
-                  queryClient.clear();
-                  router.replace("/login");
-                }}
-              >
-                <LogOut />
-                Se déconnecter
+              <DropdownMenuItem onSelect={() => void lockAccess()}>
+                <Lock />
+                Verrouiller l&apos;accès
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <div className="flex items-center justify-between px-2 py-1.5">
@@ -429,6 +470,12 @@ export function AppSidebar() {
           </DropdownMenu>
         </div>
       </aside>
+
+      <ProfileDialog
+        key={`profile-${profileDialogOpen}`}
+        open={profileDialogOpen}
+        onOpenChange={setProfileDialogOpen}
+      />
 
       <FriendsDialog open={friendsOpen} onOpenChange={setFriendsOpen} />
 

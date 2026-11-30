@@ -3,8 +3,9 @@
 Application de gestion de projet : projets, tâches, Kanban, calendrier, boîte de
 réception et gestion d'équipe.
 
-Collaboration multi-utilisateurs : chaque personne crée son compte, ajoute des
-amis puis les invite sur ses projets. Les données sont stockées dans
+Accès partagé : un seul mot de passe ouvre l'espace de travail commun. Les
+profils (une identité par personne) servent à signer les tâches et les
+commentaires, sans compte ni email. Les données sont stockées dans
 **PostgreSQL** — PGlite embarqué en local, base managée Wasmer en production.
 
 ## Stack
@@ -12,8 +13,8 @@ amis puis les invite sur ses projets. Les données sont stockées dans
 - Next.js 16 (App Router) + React 19
 - Tailwind CSS 4
 - PostgreSQL (PGlite en développement, `pg` en production) et requêtes SQL brutes
-- Authentification maison (email + mot de passe, sessions persistantes en cookie)
-- Comptes d'équipe partagés, amis et invitations de projets
+- Accès partagé protégé par mot de passe (cookie `httpOnly` persistant)
+- Profils interchangeables pour les tâches et commentaires
 - TanStack Query, Radix UI, dnd-kit
 
 ## Démarrage
@@ -29,7 +30,11 @@ Au premier démarrage :
 
 1. PGlite initialise un PostgreSQL embarqué dans `data/pglite`.
 2. Le schéma de `src/lib/server/schema.ts` est appliqué automatiquement.
-3. Vous pouvez créer un compte, puis votre premier espace de travail.
+3. Saisissez le mot de passe d'accès : l'espace partagé est créé automatiquement
+   avec ses statuts et libellés par défaut.
+
+Le mot de passe par défaut est `165320263011`. Pour le changer, définissez
+`VELA_ACCESS_PASSWORD` dans `.env.local`.
 
 Aucune installation de PostgreSQL n'est nécessaire en local. Pour utiliser un
 vrai serveur PostgreSQL, renseignez `DB_HOST`, `DB_PORT`, `DB_NAME`,
@@ -143,31 +148,24 @@ modifiés ou supprimés.
 
 
 
-## Authentification et collaboration
+## Accès et profils
 
-- Inscription et connexion par email + mot de passe, mots de passe hachés avec scrypt.
-- Sessions stockées en base et dans un cookie `httpOnly` persistant (30 jours) :
-  pas besoin de se reconnecter à chaque visite.
-- Les invitations par email sont acceptées automatiquement à l'inscription.
+- Un mot de passe unique protège l'espace partagé (cookie `vela_gate`
+  persistant 30 jours, `httpOnly`).
+- Les profils sont des identités sans compte : créez-en depuis
+  **Paramètres → Profils** ou le menu du compte, puis activez celui qui doit
+  signer les tâches et commentaires.
+- Tous les profils ont les mêmes droits sur l'espace commun.
 
 ### Amis
 
-Depuis le menu du compte → **Amis**, recherchez une personne déjà inscrite par
-nom ou email, envoyez une demande, puis acceptez ou refusez les demandes reçues.
-Une amitié doit être acceptée par les deux personnes.
+Depuis le menu du compte → **Amis**, recherchez un profil par nom ou email,
+envoyez une demande, puis acceptez ou refusez les demandes reçues.
 
 ### Partager un projet
 
 Dans **Paramètres du projet → Partager avec un ami**, invitez un ami. Il rejoint
-l'espace de travail avec le rôle Membre et voit l'ensemble des projets de
-l'espace. Seuls les rôles disposant de `member:manage` peuvent inviter.
-
-### Comptes d'équipe
-
-Dans **Paramètres → Membres → Compte d'équipe**, créez un identifiant partagé
-(nom, email, mot de passe, rôle). Plusieurs personnes peuvent se connecter avec
-ce même email et ce même mot de passe. Le créateur du compte peut changer le
-mot de passe à tout moment, ce qui déconnecte les sessions en cours.
+l'espace de travail et voit l'ensemble des projets.
 
 ## Scripts
 

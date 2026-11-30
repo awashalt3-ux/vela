@@ -16,7 +16,6 @@ import {
   RefreshCw,
   Settings2,
   Trash2,
-  UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { TaskFilters } from "@/lib/types";
@@ -38,7 +37,6 @@ import {
   FilterChips,
   SearchInput,
 } from "@/components/tasks/filter-bar";
-import { InviteMembersDialog } from "@/components/members/invite-dialog";
 import { ProjectSettingsDialog } from "@/components/projects/project-settings-dialog";
 import { AvatarStack } from "@/components/common/user-avatar";
 import { UserAvatar } from "@/components/common/user-avatar";
@@ -95,7 +93,6 @@ export function ProjectView({ projectSlug }: { projectSlug: string }) {
 
   const [view, setView] = useState<ViewMode>("board");
   const [filters, setFilters] = useState<TaskFilters>(EMPTY_FILTERS);
-  const [inviteOpen, setInviteOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -222,16 +219,6 @@ export function ProjectView({ projectSlug }: { projectSlug: string }) {
               size={25}
               className="hidden sm:flex"
             />
-            {can("member:manage") ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setInviteOpen(true)}
-              >
-                <UserPlus className="size-3.5" />
-                <span className="hidden sm:inline">Partager</span>
-              </Button>
-            ) : null}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="secondary" size="icon-sm" aria-label="Actions du projet">
@@ -354,7 +341,6 @@ export function ProjectView({ projectSlug }: { projectSlug: string }) {
         )}
       </div>
 
-      <InviteMembersDialog open={inviteOpen} onOpenChange={setInviteOpen} />
       <ProjectSettingsDialog
         project={project}
         open={settingsOpen}

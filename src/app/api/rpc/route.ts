@@ -1,7 +1,6 @@
 import { addAttachmentData, serverRepository } from "@/lib/server/repo";
 import { ApiError, errorResponse } from "@/lib/server/errors";
 import { assertSameOrigin, isJsonRequest } from "@/lib/server/http";
-import type { Role } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -130,18 +129,23 @@ export async function POST(request: Request) {
       case "markAllNotificationsRead":
         result = await serverRepository.markAllNotificationsRead();
         break;
-      case "updateMemberRole":
-        result = await serverRepository.updateMemberRole(
-          String(args[0] ?? ""),
-          String(args[1] ?? ""),
-          String(args[2] ?? "member") as Role,
-        );
-        break;
-      case "inviteMembers":
-        result = await serverRepository.inviteMembers(
+      case "createProfile":
+        result = await serverRepository.createProfile(
           String(args[0] ?? ""),
           args[1] as never,
         );
+        break;
+      case "updateProfile":
+        result = await serverRepository.updateProfile(
+          String(args[0] ?? ""),
+          args[1] as never,
+        );
+        break;
+      case "deleteProfile":
+        result = await serverRepository.deleteProfile(String(args[0] ?? ""));
+        break;
+      case "switchProfile":
+        result = await serverRepository.switchProfile(String(args[0] ?? ""));
         break;
       case "listFriends":
         result = await serverRepository.listFriends();
@@ -167,18 +171,6 @@ export async function POST(request: Request) {
         break;
       case "inviteFriendToProject":
         result = await serverRepository.inviteFriendToProject(
-          String(args[0] ?? ""),
-          String(args[1] ?? ""),
-        );
-        break;
-      case "createTeamAccount":
-        result = await serverRepository.createTeamAccount(
-          String(args[0] ?? ""),
-          args[1] as never,
-        );
-        break;
-      case "updateTeamAccountPassword":
-        result = await serverRepository.updateTeamAccountPassword(
           String(args[0] ?? ""),
           String(args[1] ?? ""),
         );

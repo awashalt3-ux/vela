@@ -12,10 +12,9 @@ import type {
   CreateTaskInput,
   CreateWorkspaceInput,
   ID,
-  InviteInput,
   Label,
-  Role,
-  TeamAccountInput,
+  Member,
+  ProfileInput,
   UpdateTaskInput,
   WorkspaceSnapshot,
 } from "@/lib/types";
@@ -250,23 +249,7 @@ export function useMarkAllNotificationsRead() {
   });
 }
 
-export function useUpdateMemberRole() {
-  const invalidate = useInvalidateWorkspace();
-  return useMutation({
-    mutationFn: ({
-      workspaceId,
-      memberId,
-      role,
-    }: {
-      workspaceId: ID;
-      memberId: ID;
-      role: Role;
-    }) => repository.updateMemberRole(workspaceId, memberId, role),
-    onSuccess: invalidate,
-  });
-}
-
-export function useInviteMembers() {
+export function useCreateProfile() {
   const invalidate = useInvalidateWorkspace();
   return useMutation({
     mutationFn: ({
@@ -274,8 +257,38 @@ export function useInviteMembers() {
       input,
     }: {
       workspaceId: ID;
-      input: InviteInput;
-    }) => repository.inviteMembers(workspaceId, input),
+      input: ProfileInput;
+    }) => repository.createProfile(workspaceId, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateProfile() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: ({
+      profileId,
+      patch,
+    }: {
+      profileId: ID;
+      patch: Partial<Pick<Member, "name" | "title" | "avatarColor">>;
+    }) => repository.updateProfile(profileId, patch),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteProfile() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: (profileId: ID) => repository.deleteProfile(profileId),
+    onSuccess: invalidate,
+  });
+}
+
+export function useSwitchProfile() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: (profileId: ID) => repository.switchProfile(profileId),
     onSuccess: invalidate,
   });
 }
@@ -390,32 +403,6 @@ export function useInviteFriendToProject() {
       userId: ID;
     }) => repository.inviteFriendToProject(projectId, userId),
     onSuccess: invalidate,
-  });
-}
-
-export function useCreateTeamAccount() {
-  const invalidate = useInvalidateWorkspace();
-  return useMutation({
-    mutationFn: ({
-      workspaceId,
-      input,
-    }: {
-      workspaceId: ID;
-      input: TeamAccountInput;
-    }) => repository.createTeamAccount(workspaceId, input),
-    onSuccess: invalidate,
-  });
-}
-
-export function useUpdateTeamAccountPassword() {
-  return useMutation({
-    mutationFn: ({
-      teamUserId,
-      password,
-    }: {
-      teamUserId: ID;
-      password: string;
-    }) => repository.updateTeamAccountPassword(teamUserId, password),
   });
 }
 
