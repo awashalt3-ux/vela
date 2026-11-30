@@ -25,7 +25,10 @@ export function errorResponse(error: unknown) {
 
   console.error(error);
   return Response.json(
-    { error: "Une erreur interne est survenue." },
+    {
+      error: "Une erreur interne est survenue.",
+      detail: error instanceof Error ? error.message : String(error),
+    },
     { status: 500, headers: { "Cache-Control": "no-store" } },
   );
 }
