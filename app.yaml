@@ -1,0 +1,18 @@
+# Configuration Wasmer Edge
+#
+# Remplacez `owner` par le nom de votre compte (ou organisation) Wasmer.
+# La base PostgreSQL managée est créée au premier déploiement ; Wasmer injecte
+# alors DB_HOST, DB_PORT, DB_NAME, DB_USERNAME et DB_PASSWORD.
+#
+# Une seule région est autorisée pour une application avec base de données.
+# fr-roub1 (Roubaix, France) est la région qui héberge PostgreSQL.
+kind: wasmer.io/App.v0
+name: vela
+owner: votre-compte-wasmer
+package: .
+capabilities:
+  database:
+    engine: postgres
+locality:
+  regions:
+    - fr-roub1

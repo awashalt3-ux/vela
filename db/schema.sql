@@ -1,0 +1,12 @@
+-- ============================================================================
+--  Schéma obsolète.
+--
+--  Vela utilise désormais PostgreSQL. Le schéma fait foi dans :
+--      src/lib/server/schema.ts
+--
+--  Il est embarqué dans le bundle serveur et appliqué automatiquement au
+--  démarrage (PGlite en local, PostgreSQL managé sur Wasmer Edge).
+--
+--  Pour migrer une ancienne base SQLite :
+--      npm run migrate:sqlite
+-- ============================================================================
