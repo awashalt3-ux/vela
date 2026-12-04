@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { cookies } from "next/headers";
-import { getDb } from "@/lib/server/db";
+import { getDb, transaction } from "@/lib/server/db";
 import { createWorkspaceForUser } from "@/lib/server/bootstrap";
 import { ApiError } from "@/lib/server/errors";
 import { LIMITS } from "@/lib/server/validation";
@@ -172,26 +172,33 @@ export async function registerAccount(input: RegisterInput) {
 
   const id = randomBytes(16).toString("hex");
   const now = new Date().toISOString();
+  const passwordHash = await hashPassword(password);
 
-  await db
-    .prepare(
-      `insert into users
-         (id, email, username, full_name, title, avatar_color, password_hash, kind, created_at, updated_at)
-       values (?, ?, ?, ?, ?, ?, ?, 'personal', ?, ?)`,
-    )
-    .run(
-      id,
-      email,
-      username,
-      fullName,
-      "Membre",
-      "indigo",
-      await hashPassword(password),
-      now,
-      now,
-    );
+  // Une seule transaction : si l'espace de travail ne peut pas être créé, le
+  // compte ne doit pas rester derrière lui — sans quoi l'email serait pris et
+  // la personne se retrouverait sans espace, sans pouvoir réessayer.
+  await transaction(async () => {
+    await db
+      .prepare(
+        `insert into users
+           (id, email, username, full_name, title, avatar_color, password_hash, kind, created_at, updated_at)
+         values (?, ?, ?, ?, ?, ?, ?, 'personal', ?, ?)`,
+      )
+      .run(
+        id,
+        email,
+        username,
+        fullName,
+        "Membre",
+        "indigo",
+        passwordHash,
+        now,
+        now,
+      );
 
-  await createWorkspaceForUser(id);
+    await createWorkspaceForUser(id);
+  });
+
   await startSession(id);
 
   return { id, username, email };

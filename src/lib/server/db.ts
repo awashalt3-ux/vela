@@ -256,6 +256,12 @@ async function createPgDriver(): Promise<Driver> {
         ssl: useSsl ? { rejectUnauthorized: false } : undefined,
       });
 
+  // Trace utile en production : indique quelle base est utilisée sans jamais
+  // exposer le mot de passe.
+  console.info(
+    `[vela] base PostgreSQL ${process.env.DATABASE_URL ? "(DATABASE_URL)" : `${process.env.DB_HOST}:${process.env.DB_PORT ?? 5432}/${process.env.DB_NAME}`}`,
+  );
+
   return new PgDriver(pool);
 }
 

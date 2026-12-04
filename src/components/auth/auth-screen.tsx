@@ -51,9 +51,15 @@ export function AuthScreen() {
       });
       const result = (await response.json().catch(() => ({}))) as {
         error?: string;
+        /** Présent seulement quand `VELA_DEBUG=1` côté serveur. */
+        detail?: string;
       };
       if (!response.ok) {
-        throw new Error(result.error ?? "Action impossible.");
+        throw new Error(
+          result.detail
+            ? `${result.error ?? "Action impossible."} (${result.detail})`
+            : (result.error ?? "Action impossible."),
+        );
       }
 
       router.replace("/");
