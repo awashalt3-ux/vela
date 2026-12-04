@@ -26,7 +26,6 @@ import {
 import {
   useCreateWorkspace,
   useFriendsQuery,
-  useSwitchProfile,
   useWorkspacesQuery,
 } from "@/lib/data/queries";
 import { useQueryClient } from "@tanstack/react-query";
@@ -36,7 +35,6 @@ import { UserAvatar } from "@/components/common/user-avatar";
 import { ThemeLogo } from "@/components/theme/theme-logo";
 import { ProjectContextMenu } from "@/components/projects/project-context-menu";
 import { FriendsDialog } from "@/components/friends/friends-dialog";
-import { ProfileDialog } from "@/components/profiles/profile-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -80,12 +78,10 @@ export function AppSidebar() {
   const { data: workspaces } = useWorkspacesQuery();
   const { data: friends } = useFriendsQuery();
   const createWorkspace = useCreateWorkspace();
-  const switchProfile = useSwitchProfile();
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const [friendsOpen, setFriendsOpen] = useState(false);
-  const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const [workspaceName, setWorkspaceName] = useState("");
 
   const base = `/w/${workspace.slug}`;
@@ -124,20 +120,14 @@ export function AppSidebar() {
     router.push(`/w/${created.slug}`);
   }
 
-  async function activateProfile(member: Member) {
-    if (member.id === currentUser.id || switchProfile.isPending) return;
-    try {
-      await switchProfile.mutateAsync(member.id);
-      toast.success(`Profil actif : ${member.name}`);
-    } catch {
-      // Erreur affichée globalement.
-    }
-  }
-
-  async function lockAccess() {
-    await fetch("/api/gate", { method: "DELETE" });
+  async function signOut() {
+    await fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "logout" }),
+    });
     queryClient.clear();
-    router.replace("/unlock");
+    router.replace("/login");
   }
 
   return (
@@ -392,48 +382,22 @@ export function AppSidebar() {
                     {currentUser.name}
                   </div>
                   <div className="truncate text-[10.5px] text-subtle">
-                    {currentUser.title || "Profil"}
+                    {currentUser.username
+                      ? `@${currentUser.username}`
+                      : currentUser.title || "Membre"}
                   </div>
                 </div>
               </div>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel>Changer de profil</DropdownMenuLabel>
-              {activeMembers.map((member) => {
-                const isActive = member.id === currentUser.id;
-                return (
-                  <DropdownMenuItem
-                    key={member.id}
-                    disabled={isActive}
-                    onSelect={() => void activateProfile(member)}
-                    className="gap-2"
-                  >
-                    <UserAvatar member={member} size={20} />
-                    <span className="flex-1 truncate">{member.name}</span>
-                    {isActive ? (
-                      <Check className="size-3.5 text-primary" strokeWidth={2.4} />
-                    ) : null}
-                  </DropdownMenuItem>
-                );
-              })}
-              <DropdownMenuItem
-                onSelect={() => {
-                  closeMobile();
-                  setProfileDialogOpen(true);
-                }}
-              >
-                <UserPlus />
-                Nouveau profil
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => router.push(settingsHref)}>
                 <Settings2 />
-                Paramètres
+                Paramètres de l&apos;espace
               </DropdownMenuItem>
               <DropdownMenuItem
-                onSelect={() => router.push(`${settingsHref}?tab=profiles`)}
+                onSelect={() => router.push(`${settingsHref}?tab=members`)}
               >
                 <UsersRound />
-                Gérer les profils
+                Membres et invitations
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
@@ -454,9 +418,9 @@ export function AppSidebar() {
                 Mes tâches
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void lockAccess()}>
+              <DropdownMenuItem onSelect={() => void signOut()}>
                 <Lock />
-                Verrouiller l&apos;accès
+                Se déconnecter
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <div className="flex items-center justify-between px-2 py-1.5">
@@ -470,12 +434,6 @@ export function AppSidebar() {
           </DropdownMenu>
         </div>
       </aside>
-
-      <ProfileDialog
-        key={`profile-${profileDialogOpen}`}
-        open={profileDialogOpen}
-        onOpenChange={setProfileDialogOpen}
-      />
 
       <FriendsDialog open={friendsOpen} onOpenChange={setFriendsOpen} />
 

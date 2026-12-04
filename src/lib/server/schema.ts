@@ -12,6 +12,7 @@ export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL,
+  username TEXT,
   full_name TEXT NOT NULL,
   title TEXT NOT NULL DEFAULT 'Membre',
   avatar_color TEXT NOT NULL DEFAULT 'indigo',
@@ -24,6 +25,10 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users (lower(email));
+-- Les comptes issus de l'ancien accès partagé n'ont pas de pseudo : l'index
+-- partiel les laisse cohabiter avec les nouveaux comptes.
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_key
+  ON users (lower(username)) WHERE username IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
@@ -130,6 +135,7 @@ CREATE TABLE IF NOT EXISTS labels (
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  parent_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
   identifier TEXT NOT NULL,
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
@@ -151,6 +157,7 @@ CREATE INDEX IF NOT EXISTS tasks_project_idx ON tasks (project_id);
 CREATE INDEX IF NOT EXISTS tasks_status_idx ON tasks (status_id, position);
 CREATE INDEX IF NOT EXISTS tasks_assignee_idx ON tasks (assignee_id);
 CREATE INDEX IF NOT EXISTS tasks_due_idx ON tasks (due_date);
+CREATE INDEX IF NOT EXISTS tasks_parent_idx ON tasks (parent_id);
 
 CREATE TABLE IF NOT EXISTS task_labels (
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -219,4 +226,12 @@ CREATE INDEX IF NOT EXISTS activities_workspace_idx
 -- Migrations douces pour les bases créées avant l'ajout des comptes d'équipe.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'personal';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS managed_by TEXT REFERENCES users(id) ON DELETE SET NULL;
+
+-- Sous-tâches : une tâche peut appartenir à une tâche parente (un seul niveau).
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES tasks(id) ON DELETE CASCADE;
+
+-- Comptes : un pseudo unique remplace l'identité « profil » partagée.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_key
+  ON users (lower(username)) WHERE username IS NOT NULL;
 `;

@@ -50,7 +50,6 @@ export function OverviewPage() {
     statuses,
     memberById,
     projectById,
-    can,
   } = useWorkspace();
   const { openTask, openCreateTask, openCreateProject } = useWorkspaceUI();
   const [now, setNow] = useState<Date | null>(null);
@@ -141,18 +140,14 @@ export function OverviewPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {can("project:create") ? (
-              <Button variant="secondary" size="sm" onClick={openCreateProject}>
-                <FolderKanban className="size-3.5" />
-                Nouveau projet
-              </Button>
-            ) : null}
-            {can("task:write") ? (
-              <Button size="sm" onClick={openNewTask}>
-                <Plus className="size-3.5" />
-                Nouvelle tâche
-              </Button>
-            ) : null}
+            <Button variant="secondary" size="sm" onClick={openCreateProject}>
+              <FolderKanban className="size-3.5" />
+              Nouveau projet
+            </Button>
+            <Button size="sm" onClick={openNewTask}>
+              <Plus className="size-3.5" />
+              Nouvelle tâche
+            </Button>
           </div>
         </div>
 
@@ -219,15 +214,13 @@ export function OverviewPage() {
                   {activeProjects.length}
                 </span>
               </div>
-              {can("project:create") ? (
-                <button
-                  onClick={openCreateProject}
-                  className="flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] font-medium text-subtle transition hover:bg-surface-hover hover:text-foreground"
-                >
-                  <Plus className="size-3" />
-                  Nouveau
-                </button>
-              ) : null}
+              <button
+                onClick={openCreateProject}
+                className="flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] font-medium text-subtle transition hover:bg-surface-hover hover:text-foreground"
+              >
+                <Plus className="size-3" />
+                Nouveau
+              </button>
             </div>
             {activeProjects.length === 0 ? (
               <EmptyState

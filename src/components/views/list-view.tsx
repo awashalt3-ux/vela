@@ -62,7 +62,7 @@ export function ListView({
   tasks: Task[];
   hasAnyTasks: boolean;
 }) {
-  const { statuses, can } = useWorkspace();
+  const { statuses } = useWorkspace();
   const { openTask, openCreateTask } = useWorkspaceUI();
 
   if (!tasks.length) {
@@ -77,15 +77,13 @@ export function ListView({
               : "Créez votre première tâche pour lancer le projet et suivre son avancement."
           }
           action={
-            can("task:write") && !hasAnyTasks ? (
-              <Button
+            <Button
                 size="sm"
                 onClick={() => openCreateTask({ projectId })}
               >
                 <Plus className="size-3.5" />
                 Nouvelle tâche
               </Button>
-            ) : null
           }
         />
       </div>
@@ -122,20 +120,18 @@ export function ListView({
             <span className="text-[10px] tabular-nums text-subtle">
               {group.tasks.length}
             </span>
-            {can("task:write") ? (
-              <button
-                onClick={() =>
-                  openCreateTask({
-                    projectId,
-                    statusId: group.status.id,
-                  })
-                }
-                className="ml-auto flex size-5 items-center justify-center rounded text-subtle transition hover:bg-surface-hover hover:text-foreground"
-                aria-label={`Ajouter dans ${group.status.name}`}
-              >
-                <Plus className="size-3.5" />
-              </button>
-            ) : null}
+            <button
+              onClick={() =>
+                openCreateTask({
+                  projectId,
+                  statusId: group.status.id,
+                })
+              }
+              className="ml-auto flex size-5 items-center justify-center rounded text-subtle transition hover:bg-surface-hover hover:text-foreground"
+              aria-label={`Ajouter dans ${group.status.name}`}
+            >
+              <Plus className="size-3.5" />
+            </button>
           </div>
 
           {group.tasks.map((task) => (
@@ -168,8 +164,6 @@ function TaskListRow({
     memberById,
     projectById,
     labelById,
-    snapshot,
-    can,
     currentUser,
   } = useWorkspace();
   const updateTask = useUpdateTask();
@@ -178,9 +172,7 @@ function TaskListRow({
   const labels = task.labelIds.map((id) => labelById(id)).filter(Boolean);
   const assignee = memberById(task.assigneeId);
   const project = projectById(task.projectId);
-  const commentCount = snapshot.comments.filter(
-    (comment) => comment.taskId === task.id,
-  ).length;
+  const commentCount = task.commentCount;
   const overdue = isOverdue(task);
 
   return (
@@ -277,22 +269,20 @@ function TaskListRow({
               <Link2 />
               Copier le lien
             </DropdownMenuItem>
-            {can("task:write") ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onSelect={() =>
-                    updateTask.mutate({
-                      taskId: task.id,
-                      assigneeId: currentUser.id,
-                    })
-                  }
-                >
-                  <UserPlus />
-                  M'assigner la tâche
-                </DropdownMenuItem>
-              </>
-            ) : null}
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() =>
+                  updateTask.mutate({
+                    taskId: task.id,
+                    assigneeId: currentUser.id,
+                  })
+                }
+              >
+                <UserPlus />
+                M'assigner la tâche
+              </DropdownMenuItem>
+            </>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -305,31 +295,25 @@ function TaskListRow({
             <UserRound />
             Ouvrir la tâche
           </ContextMenuItem>
-          {can("task:write") ? (
-            <ContextMenuItem
-              onSelect={() =>
-                updateTask.mutate({
-                  taskId: task.id,
-                  assigneeId: currentUser.id,
-                })
-              }
-            >
-              <UserPlus />
-              M&apos;assigner la tâche
-            </ContextMenuItem>
-          ) : null}
-          {can("task:delete") ? (
-            <>
-              <ContextMenuSeparator />
-              <ContextMenuItem
-                destructive
-                onSelect={() => setDeleteOpen(true)}
-              >
-                <Trash2 />
-                Supprimer la tâche
-              </ContextMenuItem>
-            </>
-          ) : null}
+          <ContextMenuItem
+            onSelect={() =>
+              updateTask.mutate({
+                taskId: task.id,
+                assigneeId: currentUser.id,
+              })
+            }
+          >
+            <UserPlus />
+            M&apos;assigner la tâche
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            destructive
+            onSelect={() => setDeleteOpen(true)}
+          >
+            <Trash2 />
+            Supprimer la tâche
+          </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
 

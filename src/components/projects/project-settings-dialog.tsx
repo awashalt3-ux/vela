@@ -48,7 +48,7 @@ export function ProjectSettingsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { activeMembers, can } = useWorkspace();
+  const { activeMembers } = useWorkspace();
   const updateProject = useUpdateProject();
   const friends = useFriendsQuery();
   const inviteFriend = useInviteFriendToProject();
@@ -58,8 +58,6 @@ export function ProjectSettingsDialog({
   const invitableFriends = (friends.data?.friends ?? []).filter(
     (friend) => !memberIds.has(friend.userId),
   );
-  const canShare = can("member:manage");
-
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description);
   const [icon, setIcon] = useState<ProjectIconName>(project.icon);
@@ -100,8 +98,6 @@ export function ProjectSettingsDialog({
       // Global error toast.
     }
   }
-
-  if (!can("project:manage")) return null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -246,99 +242,97 @@ export function ProjectSettingsDialog({
               </div>
             </div>
 
-            {canShare ? (
-              <div className="rounded-lg border border-border bg-surface/50">
-                <div className="flex items-start gap-2 border-b border-border px-3 py-2.5">
-                  <UsersRound className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[11px] font-medium">
-                      Partager avec un ami
-                    </p>
-                    <p className="mt-0.5 text-[10px] leading-relaxed text-subtle">
-                      Un ami invité rejoint tout l&apos;espace de travail et voit
-                      ce projet.
-                    </p>
-                  </div>
-                </div>
-
-                {friends.isPending ? (
-                  <div className="flex items-center gap-2 px-3 py-2.5 text-[10.5px] text-subtle">
-                    <Loader2 className="size-3.5 animate-spin" />
-                    Chargement de vos amis…
-                  </div>
-                ) : invitableFriends.length ? (
-                  <div className="divide-y divide-border/60">
-                    {invitableFriends.map((friend) => (
-                      <div
-                        key={friend.friendshipId}
-                        className="flex items-center gap-2.5 px-3 py-2"
-                      >
-                        <UserAvatar
-                          member={{
-                            name: friend.name,
-                            avatarColor: friend.avatarColor,
-                            status: "active",
-                          }}
-                          size={24}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[11.5px] font-medium">
-                            {friend.name}
-                          </div>
-                          <div className="truncate text-[10px] text-subtle">
-                            {friend.email}
-                          </div>
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          className="h-7"
-                          disabled={pendingFriendId === friend.userId}
-                          onClick={() => {
-                            setPendingFriendId(friend.userId);
-                            inviteFriend.mutate(
-                              {
-                                projectId: project.id,
-                                userId: friend.userId,
-                              },
-                              {
-                                onSuccess: () =>
-                                  toast.success(
-                                    `${friend.name} a rejoint l'espace`,
-                                  ),
-                                onSettled: () => setPendingFriendId(null),
-                              },
-                            );
-                          }}
-                        >
-                          {pendingFriendId === friend.userId ? (
-                            <Loader2 className="size-3 animate-spin" />
-                          ) : (
-                            <UserPlus className="size-3" />
-                          )}
-                          Inviter
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="px-3 py-2.5 text-[10.5px] leading-relaxed text-subtle">
-                    {(friends.data?.friends.length ?? 0) > 0 ? (
-                      <span className="flex items-center gap-1.5">
-                        <Check className="size-3 text-success" />
-                        Tous vos amis ont déjà accès à cet espace.
-                      </span>
-                    ) : (
-                      <>
-                        Aucun ami pour le moment. Ajoutez des amis depuis le
-                        menu de votre compte, puis revenez ici pour les inviter.
-                      </>
-                    )}
+            <div className="rounded-lg border border-border bg-surface/50">
+              <div className="flex items-start gap-2 border-b border-border px-3 py-2.5">
+                <UsersRound className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-medium">
+                    Partager avec un ami
                   </p>
-                )}
+                  <p className="mt-0.5 text-[10px] leading-relaxed text-subtle">
+                    Un ami invité rejoint tout l&apos;espace de travail et voit
+                    ce projet.
+                  </p>
+                </div>
               </div>
-            ) : null}
+
+              {friends.isPending ? (
+                <div className="flex items-center gap-2 px-3 py-2.5 text-[10.5px] text-subtle">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Chargement de vos amis…
+                </div>
+              ) : invitableFriends.length ? (
+                <div className="divide-y divide-border/60">
+                  {invitableFriends.map((friend) => (
+                    <div
+                      key={friend.friendshipId}
+                      className="flex items-center gap-2.5 px-3 py-2"
+                    >
+                      <UserAvatar
+                        member={{
+                          name: friend.name,
+                          avatarColor: friend.avatarColor,
+                          status: "active",
+                        }}
+                        size={24}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[11.5px] font-medium">
+                          {friend.name}
+                        </div>
+                        <div className="truncate text-[10px] text-subtle">
+                          {friend.email}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="h-7"
+                        disabled={pendingFriendId === friend.userId}
+                        onClick={() => {
+                          setPendingFriendId(friend.userId);
+                          inviteFriend.mutate(
+                            {
+                              projectId: project.id,
+                              userId: friend.userId,
+                            },
+                            {
+                              onSuccess: () =>
+                                toast.success(
+                                  `${friend.name} a rejoint l'espace`,
+                                ),
+                              onSettled: () => setPendingFriendId(null),
+                            },
+                          );
+                        }}
+                      >
+                        {pendingFriendId === friend.userId ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <UserPlus className="size-3" />
+                        )}
+                        Inviter
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="px-3 py-2.5 text-[10.5px] leading-relaxed text-subtle">
+                  {(friends.data?.friends.length ?? 0) > 0 ? (
+                    <span className="flex items-center gap-1.5">
+                      <Check className="size-3 text-success" />
+                      Tous vos amis ont déjà accès à cet espace.
+                    </span>
+                  ) : (
+                    <>
+                      Aucun ami pour le moment. Ajoutez des amis depuis le
+                      menu de votre compte, puis revenez ici pour les inviter.
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
           </div>
 
           <DialogFooter>

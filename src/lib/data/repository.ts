@@ -1,4 +1,5 @@
 import type {
+  AddMemberInput,
   Attachment,
   Comment,
   CreateProjectInput,
@@ -8,10 +9,11 @@ import type {
   ID,
   Label,
   Member,
-  ProfileInput,
   Project,
   Repository,
+  Role,
   Task,
+  TaskThreads,
   UpdateTaskInput,
   UserSearchResult,
   Workspace,
@@ -31,7 +33,7 @@ async function call<T>(method: string, ...args: unknown[]): Promise<T> {
 
   if (response.status === 401) {
     if (typeof window !== "undefined") {
-      window.location.replace("/unlock");
+      window.location.replace("/login");
     }
     throw new Error("Accès verrouillé. Saisissez le mot de passe.");
   }
@@ -71,6 +73,10 @@ export const repository: Repository = {
 
   getSnapshot(slug: string): Promise<WorkspaceSnapshot> {
     return call("getSnapshot", slug);
+  },
+
+  getTaskThreads(taskId: ID): Promise<TaskThreads> {
+    return call("getTaskThreads", taskId);
   },
 
   createWorkspace(input: CreateWorkspaceInput): Promise<Workspace> {
@@ -145,23 +151,22 @@ export const repository: Repository = {
     return call("markAllNotificationsRead");
   },
 
-  createProfile(workspaceId: ID, input: ProfileInput): Promise<Member> {
-    return call("createProfile", workspaceId, input);
-  },
-
-  updateProfile(
-    profileId: ID,
+  updateAccount(
     patch: Partial<Pick<Member, "name" | "title" | "avatarColor">>,
   ): Promise<void> {
-    return call("updateProfile", profileId, patch);
+    return call("updateAccount", patch);
   },
 
-  deleteProfile(profileId: ID): Promise<void> {
-    return call("deleteProfile", profileId);
+  addMember(workspaceId: ID, input: AddMemberInput): Promise<Member> {
+    return call("addMember", workspaceId, input);
   },
 
-  switchProfile(profileId: ID): Promise<void> {
-    return call("switchProfile", profileId);
+  updateMemberRole(workspaceId: ID, userId: ID, role: Role): Promise<void> {
+    return call("updateMemberRole", workspaceId, userId, role);
+  },
+
+  removeMember(workspaceId: ID, userId: ID): Promise<void> {
+    return call("removeMember", workspaceId, userId);
   },
 
   listFriends(): Promise<FriendsOverview> {

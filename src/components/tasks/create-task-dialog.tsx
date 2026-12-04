@@ -47,7 +47,6 @@ export function CreateTaskDialog() {
     labels,
     activeMembers,
     currentUser,
-    can,
   } = useWorkspace();
   const { createTaskDefaults, closeCreateTask, openTask, openCreateProject } =
     useWorkspaceUI();
@@ -82,7 +81,6 @@ export function CreateTaskDialog() {
   const [labelIds, setLabelIds] = useState<string[]>([]);
 
   const project = activeProjects.find((item) => item.id === projectId);
-  const canWrite = can("task:write");
 
   const availableStatuses = useMemo(() => {
     const todo = statuses.find((status) => status.category === "unstarted");
@@ -119,30 +117,6 @@ export function CreateTaskDialog() {
   }
 
   if (!open) return null;
-
-  if (!canWrite) {
-    return (
-      <Dialog open onOpenChange={() => closeCreateTask()}>
-        <DialogContent>
-          <div className="p-6">
-            <DialogTitle>Accès en lecture seule</DialogTitle>
-            <DialogDescription className="mt-2">
-              Votre rôle ne vous permet pas de créer des tâches dans cet espace.
-              Contactez un administrateur pour obtenir les droits d'édition.
-            </DialogDescription>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="mt-5"
-              onClick={closeCreateTask}
-            >
-              Fermer
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    );
-  }
 
   if (!activeProjects.length) {
     return (

@@ -38,18 +38,63 @@ const globalForDb = globalThis as unknown as {
   __velaDriverPromise?: Promise<Driver>;
 };
 
-function toPgPlaceholders(sql: string): string {
+/**
+ * Convertit les `?` de nos requêtes en `$1`, `$2`… pour PostgreSQL.
+ *
+ * Les `?` à l'intérieur d'une chaîne, d'un commentaire `-- …` ou d'un bloc
+ * `/* … *\/` sont laissés intacts : sinon un point d'interrogation dans un
+ * commentaire décalerait silencieusement tous les paramètres. Les blocs
+ * `$$ … $$` ne sont pas gérés (aucune requête de ce projet n'en utilise).
+ */
+export function toPgPlaceholders(sql: string): string {
   let index = 0;
   let out = "";
   let inSingleQuote = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
   for (let i = 0; i < sql.length; i += 1) {
     const char = sql[i];
+    const next = sql[i + 1];
+
+    if (inLineComment) {
+      out += char;
+      if (char === "\n") inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      out += char;
+      if (char === "*" && next === "/") {
+        out += next;
+        i += 1;
+        inBlockComment = false;
+      }
+      continue;
+    }
+    if (inSingleQuote) {
+      // Un `''` ferme puis rouvre la chaîne : l'état reste correct.
+      out += char;
+      if (char === "'") inSingleQuote = false;
+      continue;
+    }
+    if (char === "-" && next === "-") {
+      out += char + next;
+      i += 1;
+      inLineComment = true;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      out += char + next;
+      i += 1;
+      inBlockComment = true;
+      continue;
+    }
     if (char === "'") {
-      inSingleQuote = !inSingleQuote;
+      inSingleQuote = true;
       out += char;
       continue;
     }
-    if (char === "?" && !inSingleQuote) {
+    if (char === "?") {
       index += 1;
       out += `$${index}`;
       continue;

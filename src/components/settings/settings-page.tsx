@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   Check,
   Database,
+  Download,
   Loader2,
   Palette,
   Pencil,
@@ -16,24 +17,26 @@ import {
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { Label, Member } from "@/lib/types";
+import type { Label, Member, Role } from "@/lib/types";
 import {
   cn,
   formatDate,
   LABEL_COLORS,
   PROJECT_COLORS,
+  ROLE_META,
 } from "@/lib/utils";
 import { useWorkspace } from "@/components/workspace-provider";
 import {
   useCreateLabel,
-  useDeleteProfile,
-  useSwitchProfile,
+  useAddMember,
+  useRemoveMember,
+  useUpdateAccount,
+  useUpdateMemberRole,
   useUpdateLabel,
   useUpdateWorkspace,
 } from "@/lib/data/queries";
 import { WorkspaceGlyph } from "@/components/common/workspace-glyph";
 import { UserAvatar } from "@/components/common/user-avatar";
-import { ProfileDialog } from "@/components/profiles/profile-dialog";
 import { ThemeGrid } from "@/components/theme/theme-picker";
 import { useTheme } from "@/components/theme/theme-provider";
 import {
@@ -59,7 +62,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
-type Tab = "general" | "appearance" | "profiles" | "labels";
+type Tab = "general" | "appearance" | "members" | "labels";
 
 const TABS: Array<{
   value: Tab;
@@ -68,7 +71,7 @@ const TABS: Array<{
 }> = [
   { value: "general", label: "Général", icon: Settings2 },
   { value: "appearance", label: "Apparence", icon: Palette },
-  { value: "profiles", label: "Profils", icon: Users },
+  { value: "members", label: "Membres", icon: Users },
   { value: "labels", label: "Libellés", icon: Tag },
 ];
 
@@ -81,11 +84,10 @@ export function SettingsPage() {
     if (
       value === "general" ||
       value === "appearance" ||
-      value === "profiles" ||
       value === "members" ||
       value === "labels"
     ) {
-      setTab(value === "members" ? "profiles" : value);
+      setTab(value);
     }
   }, []);
 
@@ -150,7 +152,7 @@ export function SettingsPage() {
                     strokeWidth={1.9}
                   />
                   {item.label}
-                  {item.value === "profiles" ? (
+                  {item.value === "members" ? (
                     <span className="ml-auto text-[9.5px] tabular-nums text-subtle">
                       {activeMembers.length}
                     </span>
@@ -163,7 +165,7 @@ export function SettingsPage() {
           <div className="min-w-0">
             {tab === "general" ? <GeneralTab /> : null}
             {tab === "appearance" ? <AppearanceTab /> : null}
-            {tab === "profiles" ? <ProfilesTab /> : null}
+            {tab === "members" ? <MembersTab /> : null}
             {tab === "labels" ? <LabelsTab /> : null}
           </div>
         </div>
@@ -211,7 +213,7 @@ function Card({
 }
 
 function GeneralTab() {
-  const { workspace, can } = useWorkspace();
+  const { workspace } = useWorkspace();
   const updateWorkspace = useUpdateWorkspace();
   const [name, setName] = useState(workspace.name);
   const [color, setColor] = useState(workspace.logoColor);
@@ -221,12 +223,11 @@ function GeneralTab() {
     setColor(workspace.logoColor);
   }, [workspace.id, workspace.name, workspace.logoColor]);
 
-  const canManage = can("workspace:manage");
   const dirty = name.trim() !== workspace.name || color !== workspace.logoColor;
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (!dirty || !canManage) return;
+    if (!dirty) return;
     try {
       await updateWorkspace.mutateAsync({
         workspaceId: workspace.id,
@@ -256,7 +257,6 @@ function GeneralTab() {
                   id="workspace-settings-name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
-                  disabled={!canManage}
                   className="mt-1 h-8 text-[13px] font-medium"
                 />
                 <p className="mt-1 text-[10px] text-subtle">
@@ -274,7 +274,6 @@ function GeneralTab() {
                   <button
                     key={value}
                     type="button"
-                    disabled={!canManage}
                     onClick={() => setColor(value)}
                     className={cn(
                       "size-[22px] rounded-full transition-transform hover:scale-110 disabled:opacity-50",
@@ -314,14 +313,12 @@ function GeneralTab() {
           </div>
           <div className="flex items-center justify-between border-t border-border bg-surface/50 px-5 py-3">
             <span className="text-[10px] text-subtle">
-              {canManage
-                ? "Les modifications sont visibles immédiatement."
-                : "Votre rôle ne permet pas de modifier ces paramètres."}
+              Les modifications sont visibles immédiatement.
             </span>
             <Button
               type="submit"
               size="sm"
-              disabled={!canManage || !dirty || updateWorkspace.isPending}
+              disabled={!dirty || updateWorkspace.isPending}
             >
               {updateWorkspace.isPending ? (
                 <Loader2 className="size-3.5 animate-spin" />
@@ -368,6 +365,38 @@ function GeneralTab() {
               <span className="live-dot size-1.5 rounded-full bg-success" />
               EN LIGNE
             </span>
+          </div>
+        </div>
+      </Card>
+
+      <Card
+        title="Sauvegarde"
+        description="Exportez les données de cet espace de travail."
+      >
+        <div className="flex flex-wrap items-center gap-3 px-5 py-4">
+          <div className="min-w-0 flex-1">
+            <p className="text-[11.5px] font-medium">Exporter l&apos;espace</p>
+            <p className="text-[10.5px] text-subtle">
+              Tâches, projets, commentaires et métadonnées des pièces jointes.
+              Le CSV s&apos;ouvre dans un tableur, le JSON sert de sauvegarde
+              complète.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <a
+              href={`/api/export?slug=${workspace.slug}&format=csv`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-[12px] font-medium text-foreground transition hover:bg-surface-hover"
+            >
+              <Download className="size-3.5" />
+              CSV
+            </a>
+            <a
+              href={`/api/export?slug=${workspace.slug}&format=json`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-[12px] font-medium text-foreground transition hover:bg-surface-hover"
+            >
+              <Download className="size-3.5" />
+              JSON
+            </a>
           </div>
         </div>
       </Card>
@@ -471,112 +500,117 @@ function AppearanceTab() {
   );
 }
 
-function ProfilesTab() {
-  const { members, currentUser, activeMembers } = useWorkspace();
-  const switchProfile = useSwitchProfile();
-  const deleteProfile = useDeleteProfile();
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editing, setEditing] = useState<Member | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<Member | null>(null);
+function MembersTab() {
+  const { workspace, members, currentUser, can } = useWorkspace();
+  const addMember = useAddMember();
+  const updateMemberRole = useUpdateMemberRole();
+  const removeMember = useRemoveMember();
+  const updateAccount = useUpdateAccount();
 
-  function openCreate() {
-    setEditing(null);
-    setDialogOpen(true);
-  }
+  const [username, setUsername] = useState("");
+  const [role, setRole] = useState<Role>("member");
+  const [pendingRemove, setPendingRemove] = useState<Member | null>(null);
+  const [name, setName] = useState(currentUser.name);
+  const [title, setTitle] = useState(currentUser.title);
 
-  function openEdit(member: Member) {
-    setEditing(member);
-    setDialogOpen(true);
-  }
-
-  async function activate(member: Member) {
-    if (member.id === currentUser.id || switchProfile.isPending) return;
+  async function invite(event: React.FormEvent) {
+    event.preventDefault();
+    if (!username.trim() || addMember.isPending) return;
     try {
-      await switchProfile.mutateAsync(member.id);
-      toast.success(`Profil actif : ${member.name}`);
+      await addMember.mutateAsync({
+        workspaceId: workspace.id,
+        username: username.trim(),
+        role,
+      });
+      toast.success(`@${username.trim()} a rejoint l'espace`);
+      setUsername("");
     } catch {
       // Erreur affichée globalement.
     }
   }
 
-  async function confirmDelete() {
-    if (!pendingDelete) return;
+  async function saveAccount(event: React.FormEvent) {
+    event.preventDefault();
     try {
-      await deleteProfile.mutateAsync(pendingDelete.id);
-      toast.success("Profil supprimé");
+      await updateAccount.mutateAsync({ name: name.trim(), title: title.trim() });
+      toast.success("Compte mis à jour");
+    } catch {
+      // Erreur affichée globalement.
+    }
+  }
+
+  async function confirmRemove() {
+    if (!pendingRemove) return;
+    try {
+      await removeMember.mutateAsync({
+        workspaceId: workspace.id,
+        userId: pendingRemove.id,
+      });
+      toast.success(`${pendingRemove.name} n'a plus accès à l'espace`);
     } catch {
       // Erreur affichée globalement.
     } finally {
-      setPendingDelete(null);
+      setPendingRemove(null);
     }
   }
+
+  const canManageMembers = can("member:manage");
 
   return (
     <div className="flex flex-col gap-4">
       <Card
-        title={`Profils · ${activeMembers.length}`}
-        description="Les identités disponibles pour signer les tâches et les commentaires."
-        action={
-          <Button size="sm" onClick={openCreate}>
-            <UserPlus className="size-3.5" />
-            Nouveau profil
-          </Button>
-        }
+        title={`Membres · ${members.length}`}
+        description="Chaque personne se connecte avec son propre compte ; son rôle définit ce qu'elle peut faire."
       >
         <div className="divide-y divide-border/70">
           {members.map((member) => {
-            const isActive = member.id === currentUser.id;
+            const isMe = member.id === currentUser.id;
             return (
-              <div
-                key={member.id}
-                className={cn(
-                  "flex items-center gap-3 px-5 py-2.5",
-                  isActive && "bg-primary-soft/40",
-                )}
-              >
+              <div key={member.id} className="flex items-center gap-3 px-5 py-2.5">
                 <UserAvatar member={member} size={30} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-[11.5px] font-medium">
                       {member.name}
                     </span>
-                    {isActive ? (
+                    {isMe ? (
                       <span className="rounded bg-accent px-1 py-0.5 text-[9px] font-medium text-subtle">
-                        ACTIF
+                        VOUS
                       </span>
                     ) : null}
                   </div>
                   <p className="truncate text-[10px] text-subtle">
-                    {member.title || "Membre"}
+                    {member.username ? `@${member.username}` : member.email}
                     <span className="mx-1.5 text-subtle/40">·</span>
                     Depuis {formatDate(member.joinedAt, "MMM yyyy")}
                   </p>
                 </div>
 
-                <Button
-                  size="sm"
-                  variant={isActive ? "ghost" : "secondary"}
-                  disabled={isActive || switchProfile.isPending}
-                  onClick={() => void activate(member)}
-                  className="h-7"
+                <select
+                  value={member.role}
+                  disabled={!canManageMembers}
+                  onChange={(event) =>
+                    updateMemberRole.mutate({
+                      workspaceId: workspace.id,
+                      userId: member.id,
+                      role: event.target.value as Role,
+                    })
+                  }
+                  className="h-7 rounded-lg border border-border bg-card px-1.5 text-[11px] outline-none disabled:opacity-60"
+                  aria-label={`Rôle de ${member.name}`}
                 >
-                  <Check className="size-3" />
-                  {isActive ? "Profil actuel" : "Activer"}
-                </Button>
+                  {ROLE_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {ROLE_META[option].label}
+                    </option>
+                  ))}
+                </select>
 
                 <button
-                  onClick={() => openEdit(member)}
-                  className="flex size-7 items-center justify-center rounded-md text-subtle transition hover:bg-surface-hover hover:text-foreground"
-                  aria-label={`Modifier ${member.name}`}
-                >
-                  <Pencil className="size-3.5" />
-                </button>
-
-                <button
-                  onClick={() => setPendingDelete(member)}
-                  disabled={members.length <= 1}
+                  onClick={() => setPendingRemove(member)}
+                  disabled={!canManageMembers || member.role === "owner"}
                   className="flex size-7 items-center justify-center rounded-md text-subtle transition hover:bg-danger-soft hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"
-                  aria-label={`Supprimer ${member.name}`}
+                  aria-label={`Retirer ${member.name}`}
                 >
                   <Trash2 className="size-3.5" />
                 </button>
@@ -584,35 +618,95 @@ function ProfilesTab() {
             );
           })}
         </div>
+
+        {canManageMembers ? (
+          <form
+            onSubmit={invite}
+            className="flex flex-wrap items-center gap-2 border-t border-border bg-surface/40 px-5 py-3"
+          >
+            <Input
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              placeholder="Pseudo du compte à ajouter"
+              className="h-8 min-w-[180px] flex-1 text-[12px]"
+            />
+            <select
+              value={role}
+              onChange={(event) => setRole(event.target.value as Role)}
+              className="h-8 rounded-lg border border-border bg-card px-1.5 text-[11.5px] outline-none"
+              aria-label="Rôle du nouveau membre"
+            >
+              {ROLE_OPTIONS.filter((option) => option !== "owner").map((option) => (
+                <option key={option} value={option}>
+                  {ROLE_META[option].label}
+                </option>
+              ))}
+            </select>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!username.trim() || addMember.isPending}
+            >
+              <UserPlus className="size-3.5" />
+              Ajouter
+            </Button>
+          </form>
+        ) : (
+          <div className="flex items-center gap-2 border-t border-border bg-surface/40 px-5 py-2.5 text-[10px] text-subtle">
+            <ShieldCheck className="size-3" />
+            Seuls les propriétaires et administrateurs gèrent les membres.
+          </div>
+        )}
+      </Card>
+
+      <Card
+        title="Mon compte"
+        description="Votre nom et votre fonction dans cet espace."
+      >
+        <form
+          onSubmit={saveAccount}
+          className="flex flex-wrap items-end gap-3 px-5 py-4"
+        >
+          <div className="min-w-[180px] flex-1">
+            <FieldLabel htmlFor="account-name">Nom affiché</FieldLabel>
+            <Input
+              id="account-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              className="mt-1 h-8 text-[12.5px]"
+            />
+          </div>
+          <div className="min-w-[180px] flex-1">
+            <FieldLabel htmlFor="account-title">Fonction</FieldLabel>
+            <Input
+              id="account-title"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="Designer, Développeuse…"
+              className="mt-1 h-8 text-[12.5px]"
+            />
+          </div>
+          <Button type="submit" size="sm" disabled={updateAccount.isPending}>
+            Enregistrer
+          </Button>
+        </form>
         <div className="flex items-center gap-2 border-t border-border bg-surface/40 px-5 py-2.5 text-[10px] text-subtle">
-          <ShieldCheck className="size-3" />
-          Tous les profils partagent le même accès. Le mot de passe de
-          l&apos;espace protège l&apos;ensemble des données.
+          {currentUser.email} · connecté sur cet appareil
         </div>
       </Card>
 
-      <ProfileDialog
-        key={editing?.id ?? "new"}
-        open={dialogOpen}
-        onOpenChange={(open) => {
-          setDialogOpen(open);
-          if (!open) setEditing(null);
-        }}
-        profile={editing}
-      />
-
       <AlertDialog
-        open={Boolean(pendingDelete)}
+        open={Boolean(pendingRemove)}
         onOpenChange={(open) => {
-          if (!open) setPendingDelete(null);
+          if (!open) setPendingRemove(null);
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Supprimer ce profil ?</AlertDialogTitle>
+            <AlertDialogTitle>Retirer ce membre ?</AlertDialogTitle>
             <AlertDialogDescription>
-              {pendingDelete
-                ? `${pendingDelete.name} sera retiré de la liste. Ses tâches et commentaires seront conservés et rattachés à votre profil.`
+              {pendingRemove
+                ? `${pendingRemove.name} perdra l'accès à cet espace. Ses tâches et commentaires restent dans les projets.`
                 : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -621,10 +715,10 @@ function ProfilesTab() {
             <AlertDialogAction
               onClick={(event) => {
                 event.preventDefault();
-                void confirmDelete();
+                void confirmRemove();
               }}
             >
-              Supprimer
+              Retirer
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -633,16 +727,17 @@ function ProfilesTab() {
   );
 }
 
+const ROLE_OPTIONS: Role[] = ["owner", "admin", "member", "viewer"];
+
 function LabelsTab() {
-  const { workspace, labels, tasks, can } = useWorkspace();
+  const { workspace, labels, tasks } = useWorkspace();
   const createLabel = useCreateLabel();
   const [name, setName] = useState("");
   const [color, setColor] = useState(LABEL_COLORS[0]);
-  const canManage = can("label:manage");
 
   async function handleCreate(event: React.FormEvent) {
     event.preventDefault();
-    if (!name.trim() || !canManage) return;
+    if (!name.trim()) return;
     try {
       await createLabel.mutateAsync({
         workspaceId: workspace.id,
@@ -664,7 +759,7 @@ function LabelsTab() {
       >
         <div className="divide-y divide-border/70">
           {labels.map((label) => (
-            <LabelRow key={label.id} label={label} canManage={canManage} />
+            <LabelRow key={label.id} label={label} />
           ))}
           {labels.length === 0 ? (
             <p className="px-5 py-6 text-center text-[11px] text-subtle">
@@ -674,11 +769,10 @@ function LabelsTab() {
         </div>
       </Card>
 
-      {canManage ? (
-        <Card
-          title="Nouveau libellé"
-          description="Créez un libellé puis appliquez-le aux tâches concernées."
-        >
+      <Card
+        title="Nouveau libellé"
+        description="Créez un libellé puis appliquez-le aux tâches concernées."
+      >
           <form onSubmit={handleCreate}>
             <div className="flex flex-wrap items-center gap-3 px-5 py-4">
               <span
@@ -721,7 +815,6 @@ function LabelsTab() {
             </div>
           </form>
         </Card>
-      ) : null}
 
       <div className="flex items-start gap-2 rounded-xl border border-border bg-card p-4 shadow-card">
         <Tag className="mt-0.5 size-3.5 text-subtle" />
@@ -738,13 +831,7 @@ function LabelsTab() {
   );
 }
 
-function LabelRow({
-  label,
-  canManage,
-}: {
-  label: Label;
-  canManage: boolean;
-}) {
+function LabelRow({ label }: { label: Label }) {
   const { tasks } = useWorkspace();
   const updateLabel = useUpdateLabel();
   const [name, setName] = useState(label.name);
@@ -758,8 +845,7 @@ function LabelRow({
       <Popover>
         <PopoverTrigger asChild>
           <button
-            disabled={!canManage}
-            className="flex size-7 items-center justify-center rounded-md transition hover:bg-surface-hover disabled:cursor-default"
+            className="flex size-7 items-center justify-center rounded-md transition hover:bg-surface-hover"
             aria-label="Changer la couleur"
           >
             <span
@@ -796,7 +882,6 @@ function LabelRow({
       </Popover>
       <input
         value={name}
-        disabled={!canManage}
         onChange={(event) => setName(event.target.value)}
         onBlur={() => {
           if (name.trim() && name.trim() !== label.name) {
@@ -808,7 +893,7 @@ function LabelRow({
             setName(label.name);
           }
         }}
-        className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[11.5px] font-medium outline-none transition hover:border-border focus-visible:border-primary/50 focus-visible:bg-card disabled:cursor-default"
+        className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[11.5px] font-medium outline-none transition hover:border-border focus-visible:border-primary/50 focus-visible:bg-card"
       />
       <span className="hidden rounded-full bg-surface-hover px-2 py-0.5 text-[9.5px] tabular-nums text-subtle sm:inline">
         {usage} tâche{usage > 1 ? "s" : ""}

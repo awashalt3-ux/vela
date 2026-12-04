@@ -3,9 +3,10 @@
 Application de gestion de projet : projets, tâches, Kanban, calendrier, boîte de
 réception et gestion d'équipe.
 
-Accès partagé : un seul mot de passe ouvre l'espace de travail commun. Les
-profils (une identité par personne) servent à signer les tâches et les
-commentaires, sans compte ni email. Les données sont stockées dans
+**Comptes** : chaque personne crée un compte (email, pseudo, mot de passe) et
+se connecte. Une session persistante la garde connectée sur son appareil. On
+ajoute ensuite des membres à un espace de travail via leur pseudo, avec un rôle
+(propriétaire, administrateur, membre, lecteur). Les données sont stockées dans
 **PostgreSQL** — PGlite embarqué en local, base managée Wasmer en production.
 
 ## Stack
@@ -13,8 +14,8 @@ commentaires, sans compte ni email. Les données sont stockées dans
 - Next.js 16 (App Router) + React 19
 - Tailwind CSS 4
 - PostgreSQL (PGlite en développement, `pg` en production) et requêtes SQL brutes
-- Accès partagé protégé par mot de passe (cookie `httpOnly` persistant)
-- Profils interchangeables pour les tâches et commentaires
+- Comptes email + pseudo + mot de passe (scrypt), sessions 30 jours en cookie `httpOnly`
+- Rôles par espace de travail, vérifiés côté serveur
 - TanStack Query, Radix UI, dnd-kit
 
 ## Démarrage
@@ -30,11 +31,8 @@ Au premier démarrage :
 
 1. PGlite initialise un PostgreSQL embarqué dans `data/pglite`.
 2. Le schéma de `src/lib/server/schema.ts` est appliqué automatiquement.
-3. Saisissez le mot de passe d'accès : l'espace partagé est créé automatiquement
+3. Créez un compte depuis `/login` : votre espace de travail personnel est créé
    avec ses statuts et libellés par défaut.
-
-Le mot de passe par défaut est `165320263011`. Pour le changer, définissez
-`VELA_ACCESS_PASSWORD` dans `.env.local`.
 
 Aucune installation de PostgreSQL n'est nécessaire en local. Pour utiliser un
 vrai serveur PostgreSQL, renseignez `DB_HOST`, `DB_PORT`, `DB_NAME`,
@@ -68,9 +66,10 @@ cible PGlite en local, ou PostgreSQL si `DB_*` / `DATABASE_URL` est défini.
 ### Déploiement sur Wasmer Edge
 
 Le fichier `app.yaml` déclare une base PostgreSQL managée dans la seule région
-qui l'héberge (`fr-roub1`).
+qui l'héberge (`fr-roub1`) et rattache l'application au compte Wasmer
+`awashalt3-ux`.
 
-1. Remplacez `owner` dans `app.yaml` par votre compte Wasmer.
+1. Déclarez les variables d'environnement dans Wasmer (voir ci-dessous).
 2. Déployez :
 
 ```bash
@@ -81,6 +80,56 @@ Wasmer construit l'application Next.js, crée la base au premier déploiement et
 injecte `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`. Le TLS
 est activé automatiquement (`rejectUnauthorized: false`, certificat émis par
 une autorité privée).
+
+Le schéma (tables, index, colonnes ajoutées) est appliqué à chaque démarrage :
+un déploiement de mise à jour n'exige aucune étape SQL manuelle.
+
+#### Variables d'environnement à définir
+
+| Variable | Obligatoire | Rôle |
+| --- | --- | --- |
+| `CRON_SECRET` | Non | Active `POST /api/cron/due` (rappels d'échéance). Sans elle, la route répond 503. Envoyée dans l'en-tête `Authorization`. |
+| `VELA_TRUST_PROXY` | Recommandé (`1`) | Autorise la lecture de `x-forwarded-for` pour limiter la connexion **par adresse IP**. Sans elle, tous les visiteurs partagent un compteur (100 tentatives / 15 min). À n'activer que derrière un proxy qui réécrit l'en-tête — c'est le cas de Wasmer Edge. |
+| `VELA_DB_POOL_MAX` | Non | Taille du pool PostgreSQL (défaut : 5). |
+
+Il n'y a plus de `VELA_ACCESS_PASSWORD` : les comptes sont créés depuis
+`/login` et stockés en base.
+
+#### Depuis le tableau de bord wasmer.io
+
+L'application se crée par `wasmer deploy` (ou par l'un des flux « Import from
+Git » / « Deploy from upload » du site). Une fois l'app créée, l'essentiel se
+règle sur sa page : `https://wasmer.io/apps/awashalt3-ux/velaware`.
+
+**Base de données — onglet « Databases »**
+
+- Le bouton « Create database » n'apparaît que si l'app n'a pas encore de base.
+- Choisissez impérativement **PostgreSQL** : MySQL est l'option par défaut.
+- Le nom doit faire au moins 5 caractères, commencer par une lettre et être
+  unique sur la plateforme.
+- La base reste en région `fr-roub1` ; c'est la seule qui l'héberge. Si vous
+déployez avec `wasmer deploy`, `app.yaml` la crée déjà en PostgreSQL — ne la
+créez pas à la main dans ce cas.
+
+**Variables — onglet « Settings » → « Environment Vars »**
+
+- « Add variable », puis nom et valeur, puis **Save and Redeploy** (le
+  redéploiement est nécessaire pour que la variable soit injectée).
+- `VELA_TRUST_PROXY=1` (compteur de connexion par IP au lieu d'un compteur
+  partagé) et, si vous voulez les rappels d'échéance, `CRON_SECRET`.
+
+Les identifiants de la base (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME`,
+`DB_PASSWORD`) sont injectés automatiquement : ne les saisissez pas à la main.
+
+#### Rappels d'échéance
+
+`POST /api/cron/due` (ou `GET`) crée au plus un rappel par tâche et par jour
+pour les tâches dues ou en retard. Wasmer Edge sait planifier des requêtes
+(section `jobs` d'`app.yaml` : `trigger` cron + `action.fetch`), mais l'en-tête
+`Authorization` y serait écrit en clair dans un fichier versionné — utilisez
+plutôt un planificateur externe (GitHub Actions, cron-job.org…) qui garde le
+secret de son côté, ou demandez-moi de brancher la section `jobs`. Sans
+planificateur, la fonctionnalité reste simplement inactive.
 
 Pour migrer des données vers la base de production, récupérez les identifiants
 (`wasmer app database list --with-password`) puis lancez le script avec les
@@ -150,12 +199,18 @@ modifiés ou supprimés.
 
 ## Accès et profils
 
-- Un mot de passe unique protège l'espace partagé (cookie `vela_gate`
-  persistant 30 jours, `httpOnly`).
-- Les profils sont des identités sans compte : créez-en depuis
-  **Paramètres → Profils** ou le menu du compte, puis activez celui qui doit
-  signer les tâches et commentaires.
-- Tous les profils ont les mêmes droits sur l'espace commun.
+- **Créer un compte** : email, pseudo unique et mot de passe (8 caractères
+  minimum). Le mot de passe est dérivé avec scrypt ; la base ne stocke jamais
+  le mot de passe en clair.
+- **Se connecter** : par email ou par pseudo. La session (cookie
+  `vela_session`, `httpOnly`, 30 jours) survit à la fermeture du navigateur.
+- **Ajouter un membre** : **Paramètres → Membres**, saisissez le pseudo. La
+  personne reçoit une notification et accède immédiatement à l'espace avec le
+  rôle choisi.
+- **Rôles** : propriétaire (tout), administrateur (projets, membres, libellés),
+  membre (tâches et commentaires), lecteur (consultation). Le serveur refuse
+  toute action non autorisée.
+- Un espace conserve toujours au moins un propriétaire.
 
 ### Amis
 

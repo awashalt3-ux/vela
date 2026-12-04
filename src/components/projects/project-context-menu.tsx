@@ -40,7 +40,7 @@ export function ProjectContextMenu({
   project: Project;
   children: ReactNode;
 }) {
-  const { workspace, tasks, can } = useWorkspace();
+  const { workspace, tasks } = useWorkspace();
   const router = useRouter();
   const pathname = usePathname();
   const archiveProject = useArchiveProject();
@@ -50,7 +50,6 @@ export function ProjectContextMenu({
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  const manage = can("project:manage");
   const href = `/w/${workspace.slug}/p/${project.slug}`;
   const taskCount = tasks.filter(
     (task) => task.projectId === project.id,
@@ -83,103 +82,95 @@ export function ProjectContextMenu({
           <Link2 />
           Copier le lien
         </ContextMenuItem>
-        {manage ? (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem onSelect={() => setSettingsOpen(true)}>
-              <Pencil />
-              Modifier le projet
-            </ContextMenuItem>
-            {project.status !== "archived" ? (
-              <ContextMenuItem onSelect={() => setArchiveOpen(true)}>
-                <Archive />
-                Archiver le projet
-              </ContextMenuItem>
-            ) : null}
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              destructive
-              onSelect={() => setDeleteOpen(true)}
-            >
-              <Trash2 />
-              Supprimer le projet
-            </ContextMenuItem>
-          </>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => setSettingsOpen(true)}>
+          <Pencil />
+          Modifier le projet
+        </ContextMenuItem>
+        {project.status !== "archived" ? (
+          <ContextMenuItem onSelect={() => setArchiveOpen(true)}>
+            <Archive />
+            Archiver le projet
+          </ContextMenuItem>
         ) : null}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          destructive
+          onSelect={() => setDeleteOpen(true)}
+        >
+          <Trash2 />
+          Supprimer le projet
+        </ContextMenuItem>
       </ContextMenuContent>
 
-      {manage ? (
-        <>
-          <ProjectSettingsDialog
-            project={project}
-            open={settingsOpen}
-            onOpenChange={setSettingsOpen}
-          />
+      <ProjectSettingsDialog
+        project={project}
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+      />
 
-          <AlertDialog open={archiveOpen} onOpenChange={setArchiveOpen}>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>
-                  Archiver « {project.name} » ?
-                </AlertDialogTitle>
-                <AlertDialogDescription>
-                  Le projet et ses {taskCount} tâche
-                  {taskCount > 1 ? "s" : ""} seront masqués de la navigation.
-                  Les données restent conservées.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Annuler</AlertDialogCancel>
-                <AlertDialogAction
-                  disabled={archiveProject.isPending}
-                  onClick={() =>
-                    archiveProject.mutate(project.id, {
-                      onSuccess: () => {
-                        toast.success("Projet archivé");
-                        leaveProjectIfNeeded();
-                      },
-                    })
-                  }
-                >
-                  Archiver
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+      <AlertDialog open={archiveOpen} onOpenChange={setArchiveOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Archiver « {project.name} » ?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Le projet et ses {taskCount} tâche
+              {taskCount > 1 ? "s" : ""} seront masqués de la navigation.
+              Les données restent conservées.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={archiveProject.isPending}
+              onClick={() =>
+                archiveProject.mutate(project.id, {
+                  onSuccess: () => {
+                    toast.success("Projet archivé");
+                    leaveProjectIfNeeded();
+                  },
+                })
+              }
+            >
+              Archiver
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
-          <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>
-                  Supprimer « {project.name} » ?
-                </AlertDialogTitle>
-                <AlertDialogDescription>
-                  Cette action est définitive. Le projet et ses {taskCount}{" "}
-                  tâche{taskCount > 1 ? "s" : ""}, commentaires et pièces
-                  jointes seront supprimés.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Annuler</AlertDialogCancel>
-                <AlertDialogAction
-                  className="bg-danger text-danger-foreground hover:bg-danger/90"
-                  disabled={deleteProject.isPending}
-                  onClick={() =>
-                    deleteProject.mutate(project.id, {
-                      onSuccess: () => {
-                        toast.success(`« ${project.name} » supprimé`);
-                        leaveProjectIfNeeded();
-                      },
-                    })
-                  }
-                >
-                  Supprimer définitivement
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-        </>
-      ) : null}
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Supprimer « {project.name} » ?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Cette action est définitive. Le projet et ses {taskCount}{" "}
+              tâche{taskCount > 1 ? "s" : ""}, commentaires et pièces
+              jointes seront supprimés.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-danger text-danger-foreground hover:bg-danger/90"
+              disabled={deleteProject.isPending}
+              onClick={() =>
+                deleteProject.mutate(project.id, {
+                  onSuccess: () => {
+                    toast.success(`« ${project.name} » supprimé`);
+                    leaveProjectIfNeeded();
+                  },
+                })
+              }
+            >
+              Supprimer définitivement
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </ContextMenu>
   );
 }

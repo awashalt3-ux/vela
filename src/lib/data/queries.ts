@@ -14,7 +14,7 @@ import type {
   ID,
   Label,
   Member,
-  ProfileInput,
+  Role,
   UpdateTaskInput,
   WorkspaceSnapshot,
 } from "@/lib/types";
@@ -28,6 +28,11 @@ export const workspaceKeys = {
 export const friendKeys = {
   all: ["friends"] as const,
   search: (query: string) => ["friends", "search", query] as const,
+};
+
+export const taskThreadKeys = {
+  all: ["taskThreads"] as const,
+  detail: (taskId: string) => ["taskThreads", taskId] as const,
 };
 
 export function useWorkspacesQuery() {
@@ -44,8 +49,19 @@ export function useWorkspaceQuery(slug: string) {
     queryKey: workspaceKeys.detail(slug),
     queryFn: () => repository.getSnapshot(slug),
     staleTime: 8_000,
-    refetchInterval: 10_000,
+    // Les changements arrivent par le flux d'événements ; ce rafraîchissement
+    // n'est qu'un filet de sécurité si le flux est coupé.
+    refetchInterval: 60_000,
     retry: 1,
+  });
+}
+
+export function useTaskThreadsQuery(taskId: string | null) {
+  return useQuery({
+    queryKey: taskThreadKeys.detail(taskId ?? ""),
+    queryFn: () => repository.getTaskThreads(taskId as string),
+    enabled: Boolean(taskId),
+    staleTime: 10_000,
   });
 }
 
@@ -55,6 +71,9 @@ function useInvalidateWorkspace() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: workspaceKeys.all }),
       queryClient.invalidateQueries({ queryKey: workspaceKeys.list }),
+      // Commentaires et pièces jointes vivent hors du snapshot : ils doivent
+      // être rafraîchis séparément après chaque mutation.
+      queryClient.invalidateQueries({ queryKey: taskThreadKeys.all }),
     ]);
   }, [queryClient]);
 }
@@ -249,46 +268,58 @@ export function useMarkAllNotificationsRead() {
   });
 }
 
-export function useCreateProfile() {
+export function useUpdateAccount() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: (
+      patch: Partial<Pick<Member, "name" | "title" | "avatarColor">>,
+    ) => repository.updateAccount(patch),
+    onSuccess: invalidate,
+  });
+}
+
+export function useAddMember() {
   const invalidate = useInvalidateWorkspace();
   return useMutation({
     mutationFn: ({
       workspaceId,
-      input,
+      username,
+      role,
     }: {
       workspaceId: ID;
-      input: ProfileInput;
-    }) => repository.createProfile(workspaceId, input),
+      username: string;
+      role: Role;
+    }) => repository.addMember(workspaceId, { username, role }),
     onSuccess: invalidate,
   });
 }
 
-export function useUpdateProfile() {
+export function useUpdateMemberRole() {
   const invalidate = useInvalidateWorkspace();
   return useMutation({
     mutationFn: ({
-      profileId,
-      patch,
+      workspaceId,
+      userId,
+      role,
     }: {
-      profileId: ID;
-      patch: Partial<Pick<Member, "name" | "title" | "avatarColor">>;
-    }) => repository.updateProfile(profileId, patch),
+      workspaceId: ID;
+      userId: ID;
+      role: Role;
+    }) => repository.updateMemberRole(workspaceId, userId, role),
     onSuccess: invalidate,
   });
 }
 
-export function useDeleteProfile() {
+export function useRemoveMember() {
   const invalidate = useInvalidateWorkspace();
   return useMutation({
-    mutationFn: (profileId: ID) => repository.deleteProfile(profileId),
-    onSuccess: invalidate,
-  });
-}
-
-export function useSwitchProfile() {
-  const invalidate = useInvalidateWorkspace();
-  return useMutation({
-    mutationFn: (profileId: ID) => repository.switchProfile(profileId),
+    mutationFn: ({
+      workspaceId,
+      userId,
+    }: {
+      workspaceId: ID;
+      userId: ID;
+    }) => repository.removeMember(workspaceId, userId),
     onSuccess: invalidate,
   });
 }

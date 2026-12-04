@@ -1,12 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { GATE_COOKIE } from "@/lib/session";
+import { SESSION_COOKIE } from "@/lib/session";
 
+/**
+ * Redirige les visiteurs sans session vers l'écran de connexion.
+ *
+ * Le proxy ne vérifie que la présence du cookie : sa validité est contrôlée en
+ * base par `getCurrentUser`, seule source de vérité.
+ */
 export function proxy(request: NextRequest) {
-  const unlocked = request.cookies.has(GATE_COOKIE);
+  const authenticated = request.cookies.has(SESSION_COOKIE);
   const path = request.nextUrl.pathname;
 
-  if (path === "/unlock") {
-    if (unlocked) {
+  if (path === "/login") {
+    if (authenticated) {
       const url = request.nextUrl.clone();
       url.pathname = "/";
       url.search = "";
@@ -16,9 +22,9 @@ export function proxy(request: NextRequest) {
   }
 
   const isProtected = path.startsWith("/w/") || path === "/";
-  if (!unlocked && isProtected) {
+  if (!authenticated && isProtected) {
     const url = request.nextUrl.clone();
-    url.pathname = "/unlock";
+    url.pathname = "/login";
     url.search = "";
     return NextResponse.redirect(url);
   }
@@ -28,6 +34,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|.*\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

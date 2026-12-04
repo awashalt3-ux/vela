@@ -1,6 +1,7 @@
-import { addAttachmentData, serverRepository } from "@/lib/server/repo";
 import { ApiError, errorResponse } from "@/lib/server/errors";
+import { publishChange } from "@/lib/server/events";
 import { assertSameOrigin, isJsonRequest } from "@/lib/server/http";
+import { handlers, isRpcMethod, mutates } from "@/lib/server/rpc";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,168 +30,22 @@ export async function POST(request: Request) {
     if (typeof body !== "object" || body === null) {
       throw new ApiError(400, "Requête invalide.");
     }
-    if (typeof body.method !== "string") {
-      throw new ApiError(400, "Action invalide.");
+    if (typeof body.method !== "string" || !isRpcMethod(body.method)) {
+      throw new ApiError(400, "Action inconnue.");
     }
     if (body.args !== undefined && !Array.isArray(body.args)) {
       throw new ApiError(400, "Arguments invalides.");
     }
 
-    const method = body.method;
     const args: unknown[] = Array.isArray(body.args) ? body.args : [];
     if (args.length > 20) {
       throw new ApiError(400, "Trop d'arguments.");
     }
 
-    let result: unknown;
-    switch (method) {
-      case "listWorkspaces":
-        result = await serverRepository.listWorkspaces();
-        break;
-      case "getSnapshot":
-        result = await serverRepository.getSnapshot(String(args[0] ?? ""));
-        break;
-      case "createWorkspace":
-        result = await serverRepository.createWorkspace(args[0] as never);
-        break;
-      case "updateWorkspace":
-        result = await serverRepository.updateWorkspace(
-          String(args[0] ?? ""),
-          args[1] as never,
-        );
-        break;
-      case "createProject":
-        result = await serverRepository.createProject(args[0] as never);
-        break;
-      case "updateProject":
-        result = await serverRepository.updateProject(
-          String(args[0] ?? ""),
-          args[1] as never,
-        );
-        break;
-      case "archiveProject":
-        result = await serverRepository.archiveProject(String(args[0] ?? ""));
-        break;
-      case "deleteProject":
-        result = await serverRepository.deleteProject(String(args[0] ?? ""));
-        break;
-      case "createTask":
-        result = await serverRepository.createTask(args[0] as never);
-        break;
-      case "updateTask":
-        result = await serverRepository.updateTask(args[0] as never);
-        break;
-      case "deleteTask":
-        result = await serverRepository.deleteTask(String(args[0] ?? ""));
-        break;
-      case "addComment":
-        result = await serverRepository.addComment(
-          String(args[0] ?? ""),
-          String(args[1] ?? ""),
-        );
-        break;
-      case "deleteComment":
-        result = await serverRepository.deleteComment(String(args[0] ?? ""));
-        break;
-      case "addAttachment": {
-        const taskId = String(args[0] ?? "");
-        const file = args[1];
-        if (typeof file !== "object" || file === null || Array.isArray(file)) {
-          throw new ApiError(400, "Fichier invalide.");
-        }
-        const record = file as {
-          name?: unknown;
-          mimeType?: unknown;
-          data?: unknown;
-        };
-        const data =
-          typeof record.data === "string"
-            ? Buffer.from(record.data, "base64")
-            : Buffer.alloc(0);
-        result = await addAttachmentData(taskId, {
-          name: typeof record.name === "string" ? record.name : "fichier",
-          mimeType:
-            typeof record.mimeType === "string"
-              ? record.mimeType
-              : "application/octet-stream",
-          size: data.length,
-          data: new Uint8Array(data),
-        });
-        break;
-      }
-      case "deleteAttachment":
-        result = await serverRepository.deleteAttachment(String(args[0] ?? ""));
-        break;
-      case "markNotificationsRead":
-        result = await serverRepository.markNotificationsRead(
-          Array.isArray(args[0]) ? (args[0] as string[]) : [],
-        );
-        break;
-      case "markAllNotificationsRead":
-        result = await serverRepository.markAllNotificationsRead();
-        break;
-      case "createProfile":
-        result = await serverRepository.createProfile(
-          String(args[0] ?? ""),
-          args[1] as never,
-        );
-        break;
-      case "updateProfile":
-        result = await serverRepository.updateProfile(
-          String(args[0] ?? ""),
-          args[1] as never,
-        );
-        break;
-      case "deleteProfile":
-        result = await serverRepository.deleteProfile(String(args[0] ?? ""));
-        break;
-      case "switchProfile":
-        result = await serverRepository.switchProfile(String(args[0] ?? ""));
-        break;
-      case "listFriends":
-        result = await serverRepository.listFriends();
-        break;
-      case "searchUsers":
-        result = await serverRepository.searchUsers(String(args[0] ?? ""));
-        break;
-      case "sendFriendRequest":
-        result = await serverRepository.sendFriendRequest(args[0] as never);
-        break;
-      case "acceptFriendRequest":
-        result = await serverRepository.acceptFriendRequest(
-          String(args[0] ?? ""),
-        );
-        break;
-      case "declineFriendRequest":
-        result = await serverRepository.declineFriendRequest(
-          String(args[0] ?? ""),
-        );
-        break;
-      case "removeFriend":
-        result = await serverRepository.removeFriend(String(args[0] ?? ""));
-        break;
-      case "inviteFriendToProject":
-        result = await serverRepository.inviteFriendToProject(
-          String(args[0] ?? ""),
-          String(args[1] ?? ""),
-        );
-        break;
-      case "updateLabel":
-        result = await serverRepository.updateLabel(
-          String(args[0] ?? ""),
-          args[1] as never,
-        );
-        break;
-      case "createLabel":
-        result = await serverRepository.createLabel(
-          String(args[0] ?? ""),
-          String(args[1] ?? ""),
-          String(args[2] ?? "#6366f1"),
-        );
-        break;
-      default:
-        throw new ApiError(400, "Action inconnue.");
-    }
+    const result = await handlers[body.method](args);
+
+    // Prévient les autres clients qu'il faut relire l'espace de travail.
+    if (mutates(body.method)) publishChange();
 
     return Response.json(
       { result: result ?? null },

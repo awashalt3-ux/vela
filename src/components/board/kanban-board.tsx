@@ -36,12 +36,11 @@ export function KanbanBoard({
   projectId: string;
   tasks: Task[];
 }) {
-  const { statuses, can } = useWorkspace();
+  const { statuses } = useWorkspace();
   const { openCreateTask } = useWorkspaceUI();
   const moveTask = useMoveTask();
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [overColumnId, setOverColumnId] = useState<string | null>(null);
-  const canWrite = can("task:write");
 
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
@@ -89,7 +88,7 @@ export function KanbanBoard({
     setActiveTaskId(null);
     setOverColumnId(null);
     const { active, over } = event;
-    if (!over || !canWrite) return;
+    if (!over) return;
 
     const task = tasks.find((item) => item.id === active.id);
     if (!task) return;
@@ -186,7 +185,6 @@ export function KanbanBoard({
             projectId={projectId}
             tasks={grouped.get(status.id) ?? []}
             isDropTarget={overColumnId === status.id && Boolean(activeTaskId)}
-            canWrite={canWrite}
             onCreate={() =>
               openCreateTask({ projectId, statusId: status.id })
             }
@@ -212,14 +210,12 @@ function BoardColumn({
   projectId,
   tasks,
   isDropTarget,
-  canWrite,
   onCreate,
 }: {
   status: Status;
   projectId: string;
   tasks: Task[];
   isDropTarget: boolean;
-  canWrite: boolean;
   onCreate: () => void;
 }) {
   const { setNodeRef } = useDroppable({
@@ -242,15 +238,13 @@ function BoardColumn({
         <span className="flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-surface-strong px-1 text-[9.5px] font-medium tabular-nums text-muted-foreground">
           {tasks.length}
         </span>
-        {canWrite ? (
-          <button
-            onClick={onCreate}
-            className="ml-auto flex size-6 items-center justify-center rounded-md text-subtle transition hover:bg-card hover:text-foreground hover:shadow-card"
-            aria-label={`Nouvelle tâche dans ${status.name}`}
-          >
-            <Plus className="size-3.5" strokeWidth={2} />
-          </button>
-        ) : null}
+        <button
+          onClick={onCreate}
+          className="ml-auto flex size-6 items-center justify-center rounded-md text-subtle transition hover:bg-card hover:text-foreground hover:shadow-card"
+          aria-label={`Nouvelle tâche dans ${status.name}`}
+        >
+          <Plus className="size-3.5" strokeWidth={2} />
+        </button>
       </header>
 
       <div
@@ -280,17 +274,13 @@ function BoardColumn({
         </SortableContext>
       </div>
 
-      {canWrite ? (
-        <button
-          onClick={onCreate}
-          className="mx-2 mb-2 flex h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] font-medium text-subtle transition hover:bg-card/80 hover:text-foreground"
-        >
-          <Plus className="size-3.5" />
-          Ajouter une tâche
-        </button>
-      ) : (
-        <div className="h-2 shrink-0" />
-      )}
+      <button
+        onClick={onCreate}
+        className="mx-2 mb-2 flex h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] font-medium text-subtle transition hover:bg-card/80 hover:text-foreground"
+      >
+        <Plus className="size-3.5" />
+        Ajouter une tâche
+      </button>
     </section>
   );
 }

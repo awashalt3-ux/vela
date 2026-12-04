@@ -71,6 +71,7 @@ export interface WorkspaceSummary extends Workspace {
 export interface Member {
   id: ID;
   name: string;
+  username: string | null;
   email: string;
   title: string;
   role: Role;
@@ -123,6 +124,11 @@ export interface ProfileInput {
   avatarColor?: string;
 }
 
+export interface AddMemberInput {
+  username: string;
+  role: Role;
+}
+
 export interface Project {
   id: ID;
   workspaceId: ID;
@@ -157,6 +163,8 @@ export interface Label {
 export interface Task {
   id: ID;
   projectId: ID;
+  /** Tâche parente quand il s'agit d'une sous-tâche (un seul niveau). */
+  parentId: ID | null;
   identifier: string;
   title: string;
   description: string;
@@ -169,6 +177,10 @@ export interface Task {
   completedAt?: string | null;
   position: number;
   labelIds: ID[];
+  /** Nombre de commentaires ; les commentaires eux-mêmes sont chargés à la demande. */
+  commentCount: number;
+  /** Nombre de pièces jointes, chargées à la demande comme les commentaires. */
+  attachmentCount: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -228,10 +240,18 @@ export interface WorkspaceSnapshot {
   statuses: Status[];
   labels: Label[];
   tasks: Task[];
-  comments: Comment[];
-  attachments: Attachment[];
   activities: Activity[];
   notifications: NotificationItem[];
+}
+
+/**
+ * Contenu volumineux d'une tâche, chargé uniquement quand elle est ouverte.
+ * L'inclure dans le snapshot obligerait chaque client à retélécharger tous les
+ * commentaires de l'espace à chaque rafraîchissement.
+ */
+export interface TaskThreads {
+  comments: Comment[];
+  attachments: Attachment[];
 }
 
 export interface ProjectBundle {
@@ -261,6 +281,7 @@ export const EMPTY_FILTERS: TaskFilters = {
 
 export interface CreateTaskInput {
   projectId: ID;
+  parentId?: ID | null;
   title: string;
   description?: string;
   statusId: ID;
@@ -273,6 +294,12 @@ export interface CreateTaskInput {
 
 export interface UpdateTaskInput {
   taskId: ID;
+  /**
+   * Horodatage de la version sur laquelle l'utilisateur travaille. S'il ne
+   * correspond plus, la tâche a été modifiée entre-temps et l'écriture est
+   * refusée (409) pour ne pas écraser le travail d'un autre profil.
+   */
+  expectedUpdatedAt?: string | null;
   title?: string;
   description?: string;
   statusId?: ID;
@@ -298,14 +325,10 @@ export interface CreateWorkspaceInput {
   name: string;
 }
 
-export interface InviteInput {
-  emails: string[];
-  role: Role;
-}
-
 export interface Repository {
   listWorkspaces(): Promise<WorkspaceSummary[]>;
   getSnapshot(slug: string): Promise<WorkspaceSnapshot>;
+  getTaskThreads(taskId: ID): Promise<TaskThreads>;
   createWorkspace(input: CreateWorkspaceInput): Promise<Workspace>;
   updateWorkspace(
     workspaceId: ID,
@@ -332,14 +355,14 @@ export interface Repository {
   deleteAttachment(attachmentId: ID): Promise<void>;
   markNotificationsRead(ids: ID[]): Promise<void>;
   markAllNotificationsRead(): Promise<void>;
-  createProfile(workspaceId: ID, input: ProfileInput): Promise<Member>;
-  updateProfile(
-    profileId: ID,
+  /** Met à jour le compte connecté (nom affiché, fonction, couleur). */
+  updateAccount(
     patch: Partial<Pick<Member, "name" | "title" | "avatarColor">>,
   ): Promise<void>;
-  deleteProfile(profileId: ID): Promise<void>;
-  switchProfile(profileId: ID): Promise<void>;
-  listFriends(): Promise<FriendsOverview>;
+  /** Ajoute un compte à l'espace par son pseudo, avec un rôle. */
+  addMember(workspaceId: ID, input: AddMemberInput): Promise<Member>;
+  updateMemberRole(workspaceId: ID, userId: ID, role: Role): Promise<void>;
+  removeMember(workspaceId: ID, userId: ID): Promise<void>;  listFriends(): Promise<FriendsOverview>;
   searchUsers(query: string): Promise<UserSearchResult[]>;
   sendFriendRequest(target: { userId?: ID; email?: string }): Promise<void>;
   acceptFriendRequest(friendshipId: ID): Promise<void>;

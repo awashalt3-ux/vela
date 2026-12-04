@@ -18,10 +18,10 @@ export default function HomePage() {
         if (workspaces.length > 0) {
           router.replace(`/w/${workspaces[0].slug}`);
         } else {
-          router.replace("/unlock");
+          router.replace("/login");
         }
       } catch {
-        if (!cancelled) router.replace("/unlock");
+        if (!cancelled) router.replace("/login");
       }
     }
 

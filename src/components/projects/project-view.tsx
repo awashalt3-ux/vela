@@ -81,7 +81,6 @@ export function ProjectView({ projectSlug }: { projectSlug: string }) {
     snapshot,
     tasks: allTasks,
     activeMembers,
-    can,
     refresh,
   } = useWorkspace();
   const { openCreateTask } = useWorkspaceUI();
@@ -148,7 +147,6 @@ export function ProjectView({ projectSlug }: { projectSlug: string }) {
       projectTasks.some((task) => task.assigneeId === member.id),
   );
 
-  const canWrite = can("task:write");
   const openTasks = projectTasks.filter(
     (task) => !task.completedAt,
   ).length;
@@ -245,48 +243,40 @@ export function ProjectView({ projectSlug }: { projectSlug: string }) {
                   <RefreshCw />
                   Actualiser
                 </DropdownMenuItem>
-                {can("project:manage") ? (
-                  <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
-                    <Settings2 />
-                    Paramètres du projet
+                <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+                  <Settings2 />
+                  Paramètres du projet
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {project.status !== "archived" ? (
+                  <DropdownMenuItem
+                    destructive
+                    onSelect={() => setArchiveOpen(true)}
+                  >
+                    <Archive />
+                    Archiver le projet
                   </DropdownMenuItem>
                 ) : null}
-                {can("project:manage") ? (
-                  <>
-                    <DropdownMenuSeparator />
-                    {project.status !== "archived" ? (
-                      <DropdownMenuItem
-                        destructive
-                        onSelect={() => setArchiveOpen(true)}
-                      >
-                        <Archive />
-                        Archiver le projet
-                      </DropdownMenuItem>
-                    ) : null}
-                    <DropdownMenuItem
-                      destructive
-                      onSelect={() => setDeleteOpen(true)}
-                    >
-                      <Trash2 />
-                      Supprimer le projet
-                    </DropdownMenuItem>
-                  </>
-                ) : null}
+                <DropdownMenuItem
+                  destructive
+                  onSelect={() => setDeleteOpen(true)}
+                >
+                  <Trash2 />
+                  Supprimer le projet
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            {canWrite ? (
-              <Button
-                size="sm"
-                onClick={() => openCreateTask({ projectId: project.id })}
-                className="gap-1.5"
-              >
-                <Plus className="size-3.5" />
-                Nouvelle tâche
-                <Kbd className="ml-0.5 hidden border-white/15 bg-white/10 text-white/65 lg:inline-flex">
-                  C
-                </Kbd>
-              </Button>
-            ) : null}
+            <Button
+              size="sm"
+              onClick={() => openCreateTask({ projectId: project.id })}
+              className="gap-1.5"
+            >
+              <Plus className="size-3.5" />
+              Nouvelle tâche
+              <Kbd className="ml-0.5 hidden border-white/15 bg-white/10 text-white/65 lg:inline-flex">
+                C
+              </Kbd>
+            </Button>
           </div>
         </div>
       </header>

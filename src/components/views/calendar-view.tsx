@@ -46,7 +46,7 @@ export function CalendarView({
   projectId: string;
   tasks: Task[];
 }) {
-  const { projectById, can } = useWorkspace();
+  const { projectById } = useWorkspace();
   const { openTask, openCreateTask } = useWorkspaceUI();
   const [mode, setMode] = useState<"month" | "week">("month");
   const [anchor, setAnchor] = useState(() => new Date());
@@ -162,7 +162,6 @@ export function CalendarView({
             tasksByDay={tasksByDay}
             projectId={projectId}
             onCreate={(date) => {
-              if (!can("task:write")) return;
               openCreateTask({ projectId, dueDate: date.toISOString() });
             }}
             onOpenTask={(task) => openTask(task.id)}
@@ -177,7 +176,6 @@ export function CalendarView({
             tasksByDay={tasksByDay}
             projectId={projectId}
             onCreate={(date) => {
-              if (!can("task:write")) return;
               openCreateTask({ projectId, dueDate: date.toISOString() });
             }}
             onOpenTask={(task) => openTask(task.id)}
@@ -203,7 +201,7 @@ function MonthGrid({
   onOpenTask: (task: Task) => void;
   onShowMore: (date: Date) => void;
 }) {
-  const { projectById, can } = useWorkspace();
+  const { projectById } = useWorkspace();
   const start = startOfWeek(startOfMonth(anchor), { weekStartsOn: 1 });
   const end = endOfWeek(endOfMonth(anchor), { weekStartsOn: 1 });
   const days: Date[] = [];
@@ -258,17 +256,15 @@ function MonthGrid({
                 >
                   {format(day, "d")}
                 </span>
-                {can("task:write") ? (
-                  <button
-                    onClick={() => onCreate(day)}
-                    className="flex size-[18px] items-center justify-center rounded text-subtle opacity-0 transition hover:bg-surface-hover hover:text-foreground group-hover:opacity-100"
-                    aria-label={`Créer une tâche le ${format(day, "d MMMM", {
-                      locale: fr,
-                    })}`}
-                  >
-                    <Plus className="size-3" />
-                  </button>
-                ) : null}
+                <button
+                  onClick={() => onCreate(day)}
+                  className="flex size-[18px] items-center justify-center rounded text-subtle opacity-0 transition hover:bg-surface-hover hover:text-foreground group-hover:opacity-100"
+                  aria-label={`Créer une tâche le ${format(day, "d MMMM", {
+                    locale: fr,
+                  })}`}
+                >
+                  <Plus className="size-3" />
+                </button>
               </div>
 
               <div className="mt-1 flex flex-col gap-[3px]">
@@ -332,7 +328,7 @@ function WeekGrid({
   onCreate: (date: Date) => void;
   onOpenTask: (task: Task) => void;
 }) {
-  const { projectById, memberById, can } = useWorkspace();
+  const { projectById, memberById } = useWorkspace();
   const start = startOfWeek(anchor, { weekStartsOn: 1 });
   const days = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(start);
@@ -423,15 +419,13 @@ function WeekGrid({
                 })}
               </div>
 
-              {can("task:write") ? (
-                <button
-                  onClick={() => onCreate(day)}
-                  className="mt-1.5 flex h-7 items-center justify-center gap-1 rounded-md border border-dashed border-transparent text-[10px] text-subtle opacity-0 transition hover:border-border-strong hover:bg-card hover:text-foreground group-hover:opacity-100"
-                >
-                  <Plus className="size-3" />
-                  Ajouter
-                </button>
-              ) : null}
+              <button
+                onClick={() => onCreate(day)}
+                className="mt-1.5 flex h-7 items-center justify-center gap-1 rounded-md border border-dashed border-transparent text-[10px] text-subtle opacity-0 transition hover:border-border-strong hover:bg-card hover:text-foreground group-hover:opacity-100"
+              >
+                <Plus className="size-3" />
+                Ajouter
+              </button>
             </div>
           );
         })}

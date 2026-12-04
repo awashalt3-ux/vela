@@ -1,3 +1,10 @@
+/**
+ * Les détails techniques d'une erreur ne sont renvoyés au client que lorsque
+ * `VELA_DEBUG=1` : ils peuvent contenir des noms de colonnes, des messages du
+ * pilote SQL ou des chemins serveur.
+ */
+const EXPOSE_ERROR_DETAIL = process.env.VELA_DEBUG === "1";
+
 export class ApiError extends Error {
   status: number;
 
@@ -27,7 +34,9 @@ export function errorResponse(error: unknown) {
   return Response.json(
     {
       error: "Une erreur interne est survenue.",
-      detail: error instanceof Error ? error.message : String(error),
+      ...(EXPOSE_ERROR_DETAIL
+        ? { detail: error instanceof Error ? error.message : String(error) }
+        : {}),
     },
     { status: 500, headers: { "Cache-Control": "no-store" } },
   );

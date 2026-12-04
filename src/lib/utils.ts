@@ -10,13 +10,7 @@ import {
 import { fr } from "date-fns/locale";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import type {
-  Priority,
-  Role,
-  StatusCategory,
-  Task,
-  TaskFilters,
-} from "@/lib/types";
+import type { Priority, Role, StatusCategory, Task, TaskFilters } from "@/lib/types";
 
 export { EMPTY_FILTERS } from "@/lib/types";
 
@@ -242,27 +236,23 @@ export const STATUS_META: Record<
 
 export const ROLE_META: Record<
   Role,
-  { label: string; description: string; color: string }
+  { label: string; description: string }
 > = {
   owner: {
     label: "Propriétaire",
-    description: "Contrôle total de l'espace de travail.",
-    color: "#5b5bd6",
+    description: "Contrôle total, y compris le nom et les membres de l'espace.",
   },
   admin: {
     label: "Administrateur",
-    description: "Gère les projets, les membres et les paramètres.",
-    color: "#0e7490",
+    description: "Gère les projets, les tâches et les membres.",
   },
   member: {
     label: "Membre",
-    description: "Crée et met à jour les tâches et commentaires.",
-    color: "#2f9e6e",
+    description: "Crée et modifie les tâches et les commentaires.",
   },
   viewer: {
     label: "Lecteur",
-    description: "Accès en lecture seule aux projets.",
-    color: "#8f919a",
+    description: "Consultation seule : ne peut rien modifier.",
   },
 };
 
@@ -283,6 +273,11 @@ export type Capability =
   | "member:manage"
   | "workspace:manage";
 
+/**
+ * Une seule règle de permissions, partagée par le serveur et l'interface.
+ * Le serveur reste l'autorité : l'interface ne fait que masquer ce qui sera
+ * refusé.
+ */
 const ROLE_CAPABILITIES: Record<Role, Capability[]> = {
   owner: [
     "task:write",
@@ -303,7 +298,7 @@ const ROLE_CAPABILITIES: Record<Role, Capability[]> = {
     "label:manage",
     "member:manage",
   ],
-  member: ["task:write", "comment:write", "project:create"],
+  member: ["task:write", "task:delete", "comment:write", "project:create"],
   viewer: [],
 };
 

@@ -42,7 +42,7 @@ import { UserAvatar } from "@/components/common/user-avatar";
 import { cn } from "@/lib/utils";
 
 export function CommandMenu() {
-  const { workspace, activeProjects, tasks, statuses, currentUser, can } =
+  const { workspace, activeProjects, tasks, statuses, currentUser } =
     useWorkspace();
   const {
     commandOpen,
@@ -99,27 +99,23 @@ export function CommandMenu() {
             </CommandEmpty>
 
             <CommandGroup heading="Actions">
-              {can("task:write") ? (
-                <CommandItem
-                  value="nouvelle tache creer"
-                  onSelect={() => run(() => openCreateTask())}
-                >
-                  <Plus />
-                  Créer une tâche
-                  <CommandShortcut>
-                    <Kbd>C</Kbd>
-                  </CommandShortcut>
-                </CommandItem>
-              ) : null}
-              {can("project:create") ? (
-                <CommandItem
-                  value="nouveau projet creer"
-                  onSelect={() => run(() => openCreateProject())}
-                >
-                  <FolderKanban />
-                  Créer un projet
-                </CommandItem>
-              ) : null}
+              <CommandItem
+                value="nouvelle tache creer"
+                onSelect={() => run(() => openCreateTask())}
+              >
+                <Plus />
+                Créer une tâche
+                <CommandShortcut>
+                  <Kbd>C</Kbd>
+                </CommandShortcut>
+              </CommandItem>
+              <CommandItem
+                value="nouveau projet creer"
+                onSelect={() => run(() => openCreateProject())}
+              >
+                <FolderKanban />
+                Créer un projet
+              </CommandItem>
               <CommandItem
                 value="mes taches assignees"
                 onSelect={() => navigate(`${base}/my-tasks`)}

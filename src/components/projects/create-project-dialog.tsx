@@ -35,7 +35,7 @@ import {
 import type { ProjectIconName } from "@/lib/types";
 
 export function CreateProjectDialog() {
-  const { workspace, activeMembers, can } = useWorkspace();
+  const { workspace, activeMembers } = useWorkspace();
   const { createProjectOpen, closeCreateProject } = useWorkspaceUI();
   const createProject = useCreateProject();
   const router = useRouter();
@@ -251,7 +251,7 @@ export function CreateProjectDialog() {
             >
               Annuler
             </Button>
-            <Button type="submit" size="sm" disabled={!name.trim() || !can("project:create") || createProject.isPending}>
+            <Button type="submit" size="sm" disabled={!name.trim() || createProject.isPending}>
               {createProject.isPending ? (
                 <Loader2 className="size-3.5 animate-spin" />
               ) : (

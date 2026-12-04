@@ -53,7 +53,6 @@ export function MyTasksPage() {
     labelById,
     memberById,
     snapshot,
-    can,
   } = useWorkspace();
   const { openTask, openCreateTask } = useWorkspaceUI();
   const updateTask = useUpdateTask();
@@ -125,7 +124,6 @@ export function MyTasksPage() {
     statuses[0]?.id;
 
   function toggleComplete(task: Task) {
-    if (!can("task:write")) return;
     if (completedIds.has(task.statusId)) {
       if (todoStatusId) {
         updateTask.mutate({ taskId: task.id, statusId: todoStatusId });
@@ -163,7 +161,6 @@ export function MyTasksPage() {
             <Button
               size="sm"
               onClick={() => openCreateTask()}
-              disabled={!can("task:write")}
             >
               <Plus className="size-3.5" />
               Nouvelle tâche
@@ -225,7 +222,7 @@ export function MyTasksPage() {
                     : "Les tâches terminées apparaîtront ici au fil de votre progression."
               }
               action={
-                scope === "open" && can("task:write") ? (
+                scope === "open" ? (
                   <Button size="sm" onClick={() => openCreateTask()}>
                     <Plus className="size-3.5" />
                     Créer une tâche
@@ -262,9 +259,7 @@ export function MyTasksPage() {
                       const labels = task.labelIds
                         .map((id) => labelById(id))
                         .filter(Boolean);
-                      const comments = snapshot.comments.filter(
-                        (comment) => comment.taskId === task.id,
-                      ).length;
+                      const comments = task.commentCount;
                       const isCompleted = completedIds.has(task.statusId);
                       return (
                         <div

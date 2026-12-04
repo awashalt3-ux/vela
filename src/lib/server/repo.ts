@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getDb, transaction } from "@/lib/server/db";
-import { requireUser, switchActiveProfile, type AuthUser } from "@/lib/server/auth";
+import { requireUser, requireUsername, type AuthUser } from "@/lib/server/auth";
 import { ApiError } from "@/lib/server/errors";
 import {
   AVATAR_COLORS,
@@ -21,10 +21,11 @@ import {
   requireString,
   sanitizeMimeType,
 } from "@/lib/server/validation";
-import { projectKeyFromName, slugify, type Capability } from "@/lib/utils";
+import { can, projectKeyFromName, slugify, ROLE_META, type Capability } from "@/lib/utils";
 import type {
   Activity,
   ActivityAction,
+  AddMemberInput,
   Attachment,
   Comment,
   CreateProjectInput,
@@ -48,6 +49,7 @@ import type {
   Status,
   StatusCategory,
   Task,
+  TaskThreads,
   UpdateTaskInput,
   UserSearchResult,
   Workspace,
@@ -77,13 +79,14 @@ interface WorkspaceRow {
 interface MemberRow {
   id: string;
   email: string;
+  username: string | null;
   full_name: string;
   title: string;
   avatar_color: string;
-  role: Role;
-  joined_at: string;
   kind: "personal" | "team";
   managed_by: string | null;
+  role: Role;
+  joined_at: string;
 }
 
 interface ProjectRow {
@@ -120,6 +123,7 @@ interface LabelRow {
 interface TaskRow {
   id: string;
   project_id: string;
+  parent_id: string | null;
   identifier: string;
   title: string;
   description: string;
@@ -131,6 +135,8 @@ interface TaskRow {
   due_date: string | null;
   completed_at: string | null;
   position: number;
+  comment_count?: number;
+  attachment_count?: number;
   created_at: string;
   updated_at: string;
 }
@@ -217,6 +223,8 @@ const PROJECT_STATUSES: readonly ProjectStatus[] = [
 
 const PLANS = ["Free", "Pro", "Business"] as const;
 
+const ROLES: readonly Role[] = ["owner", "admin", "member", "viewer"] as const;
+
 function placeholders(count: number) {
   return Array.from({ length: count }, () => "?").join(", ");
 }
@@ -236,14 +244,15 @@ function mapMember(row: MemberRow): Member {
   return {
     id: row.id,
     name: row.full_name,
+    username: row.username ?? null,
     email: row.email,
     title: row.title,
-    role: row.role,
     avatarColor: row.avatar_color,
     kind: row.kind ?? "personal",
     managedBy: row.managed_by ?? null,
     status: "active",
     joinedAt: row.joined_at,
+    role: row.role,
   };
 }
 
@@ -288,6 +297,7 @@ function mapTask(row: TaskRow, labelIds: ID[] = []): Task {
   return {
     id: row.id,
     projectId: row.project_id,
+    parentId: row.parent_id ?? null,
     identifier: row.identifier,
     title: row.title,
     description: row.description,
@@ -300,6 +310,8 @@ function mapTask(row: TaskRow, labelIds: ID[] = []): Task {
     completedAt: row.completed_at,
     position: Number(row.position),
     labelIds,
+    commentCount: Number(row.comment_count ?? 0),
+    attachmentCount: Number(row.attachment_count ?? 0),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -384,6 +396,29 @@ async function workspaceForTask(taskId: ID) {
   return row.workspace_id;
 }
 
+/**
+ * Garantit qu'il reste au moins un propriétaire après une rétrogradation ou un
+ * retrait : sans cela, plus personne ne pourrait gérer l'espace.
+ */
+async function ensureAnotherOwner(workspaceId: ID, exceptUserId: ID) {
+  const row = await getDb()
+    .prepare(
+      `select count(*) as total from workspace_members
+       where workspace_id = ? and role = 'owner' and user_id <> ?`,
+    )
+    .get<{ total: number }>(workspaceId, exceptUserId);
+  if (!Number(row?.total ?? 0)) {
+    throw new ApiError(
+      400,
+      "L'espace doit conserver au moins un propriétaire.",
+    );
+  }
+}
+
+/**
+ * Refuse l'accès à un espace dont l'utilisateur connecté n'est pas membre et
+ * renvoie son rôle, qui détermine ce qu'il peut y faire.
+ */
 async function requireMembership(workspaceId: ID, user: AuthUser) {
   const row = await getDb()
     .prepare(
@@ -396,14 +431,25 @@ async function requireMembership(workspaceId: ID, user: AuthUser) {
   return row.role;
 }
 
+/**
+ * Vérifie qu'un membre possède la permission demandée.
+ *
+ * Chaque action qui modifie les données passe par ici : le contrôle est fait
+ * côté serveur, le masquage des boutons n'étant qu'un confort d'interface.
+ */
 async function requireCapability(
   workspaceId: ID,
   user: AuthUser,
-  _capability: Capability,
+  capability: Capability,
 ) {
-  // Accès partagé : chaque profil de l'espace dispose des mêmes droits.
-  await requireMembership(workspaceId, user);
-  return "owner" as Role;
+  const role = await requireMembership(workspaceId, user);
+  if (!can(role, capability)) {
+    throw new ApiError(
+      403,
+      "Votre rôle dans cet espace ne permet pas cette action.",
+    );
+  }
+  return role;
 }
 
 /**
@@ -510,40 +556,6 @@ async function insertNotification(input: {
 async function currentUser() {
   return requireUser();
 }
-
-/**
- * Supprime un profil en réattribuant d'abord ses contenus à un autre profil.
- * Les clés étrangères `created_by`, `author_id` et `uploaded_by` sont en
- * cascade : sans ce transfert, les tâches du profil disparaîtraient avec lui.
- */
-async function deleteProfileWithFallback(profileId: ID, replacementId: ID) {
-  const db = getDb();
-  await transaction(async () => {
-    await db
-      .prepare("update tasks set created_by = ? where created_by = ?")
-      .run(replacementId, profileId);
-    await db
-      .prepare("update tasks set assignee_id = null where assignee_id = ?")
-      .run(profileId);
-    await db
-      .prepare("update comments set author_id = ? where author_id = ?")
-      .run(replacementId, profileId);
-    await db
-      .prepare("update attachments set uploaded_by = ? where uploaded_by = ?")
-      .run(replacementId, profileId);
-    await db
-      .prepare("update projects set lead_id = null where lead_id = ?")
-      .run(profileId);
-    await db
-      .prepare("update notifications set actor_id = null where actor_id = ?")
-      .run(profileId);
-    await db
-      .prepare("update activities set actor_id = null where actor_id = ?")
-      .run(profileId);
-    await db.prepare("delete from users where id = ?").run(profileId);
-  });
-}
-
 export const serverRepository: Repository = {
   async listWorkspaces(): Promise<WorkspaceSummary[]> {
     const user = await currentUser();
@@ -588,7 +600,7 @@ export const serverRepository: Repository = {
     const workspace = mapWorkspace(workspaceRow);
     const memberRows = await db
       .prepare(
-        `select u.id, u.email, u.full_name, u.title, u.avatar_color, u.kind, u.managed_by, m.role, m.joined_at
+        `select u.id, u.email, u.username, u.full_name, u.title, u.avatar_color, u.kind, u.managed_by, m.role, m.joined_at
          from workspace_members m
          join users u on u.id = m.user_id
          where m.workspace_id = ?
@@ -619,7 +631,9 @@ export const serverRepository: Repository = {
 
     const taskRows = await db
       .prepare(
-        `select t.*
+        `select t.*,
+           (select count(*) from comments c where c.task_id = t.id) as comment_count,
+           (select count(*) from attachments a where a.task_id = t.id) as attachment_count
          from tasks t
          join projects p on p.id = t.project_id
          where p.workspace_id = ?
@@ -644,28 +658,6 @@ export const serverRepository: Repository = {
         row.label_id,
       ]);
     }
-
-    const commentRows = await db
-      .prepare(
-        `select c.*
-         from comments c
-         join tasks t on t.id = c.task_id
-         join projects p on p.id = t.project_id
-         where p.workspace_id = ?
-         order by c.created_at asc`,
-      )
-      .all(workspace.id) as unknown as CommentRow[];
-
-    const attachmentRows = await db
-      .prepare(
-        `select a.id, a.task_id, a.name, a.mime_type, a.size_bytes, a.uploaded_by, a.created_at
-         from attachments a
-         join tasks t on t.id = a.task_id
-         join projects p on p.id = t.project_id
-         where p.workspace_id = ?
-         order by a.created_at desc`,
-      )
-      .all(workspace.id) as unknown as AttachmentRow[];
 
     const activityRows = await db
       .prepare(
@@ -695,12 +687,36 @@ export const serverRepository: Repository = {
       tasks: taskRows.map((row) =>
         mapTask(row, labelsByTask.get(row.id) ?? []),
       ),
-      comments: commentRows.map(mapComment),
-      attachments: attachmentRows.map(mapAttachment),
       activities: activityRows.map((row) => mapActivity(row, user.id)),
       notifications: notificationRows.map((row) =>
         mapNotification(row, user.id),
       ),
+    };
+  },
+
+  async getTaskThreads(taskId: ID): Promise<TaskThreads> {
+    const user = await currentUser();
+    const workspaceId = await workspaceForTask(taskId);
+    await requireMembership(workspaceId, user);
+    const db = await getDb();
+
+    const commentRows = await db
+      .prepare(
+        "select * from comments where task_id = ? order by created_at asc",
+      )
+      .all(taskId) as unknown as CommentRow[];
+    const attachmentRows = await db
+      .prepare(
+        `select id, task_id, name, mime_type, size_bytes, uploaded_by, created_at
+         from attachments
+         where task_id = ?
+         order by created_at desc`,
+      )
+      .all(taskId) as unknown as AttachmentRow[];
+
+    return {
+      comments: commentRows.map(mapComment),
+      attachments: attachmentRows.map(mapAttachment),
     };
   },
 
@@ -1022,6 +1038,7 @@ export const serverRepository: Repository = {
     const db = await getDb();
     const record = (input ?? {}) as {
       projectId?: unknown;
+      parentId?: unknown;
       title?: unknown;
       description?: unknown;
       statusId?: unknown;
@@ -1043,6 +1060,18 @@ export const serverRepository: Repository = {
     const priority = optionalEnumValue(record.priority, PRIORITIES, "priorité", "none");
     const assigneeId = optionalId(record.assigneeId, "assigné");
     await assertWorkspaceMember(project.workspace_id, assigneeId);
+    const parentId = optionalId(record.parentId, "tâche parente");
+    if (parentId) {
+      // Un seul niveau de sous-tâches : la hiérarchie reste lisible et les
+      // vues n'ont jamais à construire d'arbre récursif.
+      const parent = await db
+        .prepare("select id, parent_id from tasks where id = ? and project_id = ?")
+        .get<{ id: string; parent_id: string | null }>(parentId, project.id);
+      if (!parent) throw new ApiError(400, "Tâche parente invalide.");
+      if (parent.parent_id) {
+        throw new ApiError(400, "Une sous-tâche ne peut pas avoir de sous-tâche.");
+      }
+    }
     const labelIds = optionalIdList(record.labelIds, "libellés");
     await assertLabelsInWorkspace(project.workspace_id, labelIds);
     const startDate = asDateColumn(record.startDate, "date de début");
@@ -1078,13 +1107,14 @@ export const serverRepository: Repository = {
 
       await db.prepare(
         `insert into tasks
-           (id, project_id, identifier, title, description, status_id, priority,
+           (id, project_id, parent_id, identifier, title, description, status_id, priority,
             assignee_id, created_by, start_date, due_date, completed_at, position,
             created_at, updated_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         taskId,
         project.id,
+        parentId,
         identifier,
         title,
         description,
@@ -1136,6 +1166,7 @@ export const serverRepository: Repository = {
     return {
       id: taskId,
       projectId: project.id,
+      parentId,
       identifier,
       title,
       description,
@@ -1148,6 +1179,8 @@ export const serverRepository: Repository = {
       completedAt: status.category === "completed" ? timestamp : null,
       position,
       labelIds,
+      commentCount: 0,
+      attachmentCount: 0,
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -1158,6 +1191,7 @@ export const serverRepository: Repository = {
     const db = await getDb();
     const record = (input ?? {}) as {
       taskId?: unknown;
+      expectedUpdatedAt?: unknown;
       title?: unknown;
       description?: unknown;
       statusId?: unknown;
@@ -1173,6 +1207,20 @@ export const serverRepository: Repository = {
       .prepare("select * from tasks where id = ?")
       .get(taskId) as unknown as TaskRow | undefined;
     if (!task) throw new ApiError(404, "Tâche introuvable.");
+
+    // Écriture conditionnelle : le formulaire envoie l'horodatage de la version
+    // qu'il affiche. S'il a changé, un autre profil a enregistré entre-temps.
+    // Les déplacements du tableau n'envoient pas cette valeur : le
+    // glisser-déposer reste en « dernier arrivé gagne ».
+    if (
+      typeof record.expectedUpdatedAt === "string" &&
+      record.expectedUpdatedAt !== task.updated_at
+    ) {
+      throw new ApiError(
+        409,
+        "Cette tâche a été modifiée entre-temps. Rouvrez-la pour voir la dernière version.",
+      );
+    }
 
     const project = await db
       .prepare("select * from projects where id = ?")
@@ -1604,63 +1652,116 @@ export const serverRepository: Repository = {
       .run(nowISO(), user.id);
   },
 
-  async createProfile(workspaceId: ID, input: ProfileInput): Promise<Member> {
+  async updateAccount(
+    patch: Partial<Pick<Member, "name" | "title" | "avatarColor">>,
+  ): Promise<void> {
     const user = await currentUser();
-    await requireMembership(workspaceId, user);
-
-    const record = (input ?? {}) as {
+    const record = (patch ?? {}) as {
       name?: unknown;
       title?: unknown;
       avatarColor?: unknown;
     };
-    const name = requireString(record.name, "nom", 1, LIMITS.name);
-    const title =
-      optionalString(record.title, "fonction", LIMITS.shortText).trim() ||
-      "Membre";
-    const avatarColor = optionalEnumValue(
-      record.avatarColor,
-      AVATAR_COLORS,
-      "couleur",
-      "indigo",
-    );
 
-    const id = randomUUID();
+    const fields: string[] = [];
+    const values: Array<string | null> = [];
+
+    if (record.name !== undefined) {
+      fields.push("full_name = ?");
+      values.push(requireString(record.name, "nom", 1, LIMITS.name));
+    }
+    if (record.title !== undefined) {
+      fields.push("title = ?");
+      values.push(
+        optionalString(record.title, "fonction", LIMITS.shortText).trim() ||
+          "Membre",
+      );
+    }
+    if (record.avatarColor !== undefined) {
+      fields.push("avatar_color = ?");
+      values.push(
+        optionalEnumValue(record.avatarColor, AVATAR_COLORS, "couleur", "indigo"),
+      );
+    }
+    if (!fields.length) return;
+
+    fields.push("updated_at = ?");
+    values.push(nowISO(), user.id);
+    await getDb()
+      .prepare(`update users set ${fields.join(", ")} where id = ?`)
+      .run(...values);
+  },
+
+  async addMember(workspaceId: ID, input: AddMemberInput): Promise<Member> {
+    const user = await currentUser();
+    await requireCapability(workspaceId, user, "member:manage");
+
+    const username = requireUsername(input?.username);
+    const role = optionalEnumValue(input?.role, ROLES, "rôle", "member");
+    const db = getDb();
+
+    const target = await db
+      .prepare(
+        `select id, email, username, full_name, title, avatar_color
+         from users where lower(username) = ?`,
+      )
+      .get<{
+        id: string;
+        email: string;
+        username: string;
+        full_name: string;
+        title: string;
+        avatar_color: string;
+      }>(username);
+
+    if (!target) {
+      throw new ApiError(404, "Aucun compte ne porte ce pseudo.");
+    }
+    if (target.id === user.id) {
+      throw new ApiError(400, "Vous faites déjà partie de cet espace.");
+    }
+
+    const existing = await db
+      .prepare(
+        "select 1 as ok from workspace_members where workspace_id = ? and user_id = ?",
+      )
+      .get<{ ok: number }>(workspaceId, target.id);
+    if (existing) {
+      throw new ApiError(409, "Cette personne a déjà accès à l'espace.");
+    }
+
+    const workspace = await db
+      .prepare("select name from workspaces where id = ?")
+      .get<{ name: string }>(workspaceId);
+    if (!workspace) throw new ApiError(404, "Espace de travail introuvable.");
+
     const timestamp = nowISO();
-    const email = `profil-${id.slice(0, 8)}@vela.local`;
-
     await transaction(async () => {
-      await getDb()
-        .prepare(
-          `insert into users
-             (id, email, full_name, title, avatar_color, password_hash, kind, created_at, updated_at)
-           values (?, ?, ?, ?, ?, '!shared-access', 'personal', ?, ?)`,
-        )
-        .run(id, email, name, title, avatarColor, timestamp, timestamp);
-
-      await getDb()
+      await db
         .prepare(
           `insert into workspace_members
              (id, workspace_id, user_id, role, joined_at)
-           values (?, ?, ?, 'owner', ?)`,
+           values (?, ?, ?, ?, ?)`,
         )
-        .run(randomUUID(), workspaceId, id, timestamp);
+        .run(randomUUID(), workspaceId, target.id, role, timestamp);
 
-      await insertActivity({
+      await insertNotification({
         workspaceId,
+        recipientId: target.id,
         actorId: user.id,
-        action: "created",
-        field: "profil",
-        toValue: name,
+        type: "system",
+        title: `${await memberName(user.id)} vous a ajouté à « ${workspace.name} »`,
+        body: `Rôle attribué : ${ROLE_META[role].label}.`,
       });
     });
 
     return {
-      id,
-      name,
-      email,
-      title,
-      role: "owner",
-      avatarColor,
+      id: target.id,
+      name: target.full_name,
+      username: target.username,
+      email: target.email,
+      title: target.title,
+      role,
+      avatarColor: target.avatar_color,
       kind: "personal",
       managedBy: null,
       status: "active",
@@ -1668,102 +1769,67 @@ export const serverRepository: Repository = {
     };
   },
 
-  async updateProfile(
-    profileId: ID,
-    patch: Partial<Pick<Member, "name" | "title" | "avatarColor">>,
+  async updateMemberRole(
+    workspaceId: ID,
+    userId: ID,
+    role: Role,
   ): Promise<void> {
     const user = await currentUser();
-    const db = getDb();
-    const membership = await db
+    const actorRole = await requireCapability(
+      workspaceId,
+      user,
+      "member:manage",
+    );
+    const nextRole = enumValue(role, ROLES, "rôle");
+
+    const target = await getDb()
       .prepare(
-        `select theirs.workspace_id
-         from workspace_members mine
-         join workspace_members theirs on theirs.workspace_id = mine.workspace_id
-         where mine.user_id = ? and theirs.user_id = ?
-         limit 1`,
+        "select role from workspace_members where workspace_id = ? and user_id = ?",
       )
-      .get<{ workspace_id: string }>(user.id, profileId);
-    if (!membership) throw new ApiError(404, "Profil introuvable.");
+      .get<{ role: Role }>(workspaceId, userId);
+    if (!target) throw new ApiError(404, "Ce membre est introuvable.");
 
-    const fields: string[] = [];
-    const values: Array<string | null> = [];
-    const cleanPatch = (patch ?? {}) as {
-      name?: unknown;
-      title?: unknown;
-      avatarColor?: unknown;
-    };
+    if (target.role === "owner" && actorRole !== "owner") {
+      throw new ApiError(403, "Seul un propriétaire peut modifier ce membre.");
+    }
+    if (target.role === "owner" && nextRole !== "owner") {
+      await ensureAnotherOwner(workspaceId, userId);
+    }
 
-    if (cleanPatch.name !== undefined) {
-      fields.push("full_name = ?");
-      values.push(requireString(cleanPatch.name, "nom", 1, LIMITS.name));
-    }
-    if (cleanPatch.title !== undefined) {
-      fields.push("title = ?");
-      values.push(
-        optionalString(cleanPatch.title, "fonction", LIMITS.shortText).trim() ||
-          "Membre",
-      );
-    }
-    if (cleanPatch.avatarColor !== undefined) {
-      fields.push("avatar_color = ?");
-      values.push(
-        enumValue(cleanPatch.avatarColor, AVATAR_COLORS, "couleur"),
-      );
-    }
-    if (!fields.length) return;
-
-    fields.push("updated_at = ?");
-    values.push(nowISO(), profileId);
-    await db
-      .prepare(`update users set ${fields.join(", ")} where id = ?`)
-      .run(...values);
+    await getDb()
+      .prepare(
+        "update workspace_members set role = ? where workspace_id = ? and user_id = ?",
+      )
+      .run(nextRole, workspaceId, userId);
   },
 
-  async deleteProfile(profileId: ID): Promise<void> {
+  async removeMember(workspaceId: ID, userId: ID): Promise<void> {
     const user = await currentUser();
-    const db = getDb();
-    const membership = await db
-      .prepare(
-        `select theirs.workspace_id
-         from workspace_members mine
-         join workspace_members theirs on theirs.workspace_id = mine.workspace_id
-         where mine.user_id = ? and theirs.user_id = ?
-         limit 1`,
-      )
-      .get<{ workspace_id: string }>(user.id, profileId);
-    if (!membership) throw new ApiError(404, "Profil introuvable.");
+    const actorRole = await requireCapability(
+      workspaceId,
+      user,
+      "member:manage",
+    );
 
-    const count = await db
+    const target = await getDb()
       .prepare(
-        "select count(*) as count from workspace_members where workspace_id = ?",
+        "select role from workspace_members where workspace_id = ? and user_id = ?",
       )
-      .get<{ count: number }>(membership.workspace_id);
-    if (Number(count?.count ?? 0) <= 1) {
-      throw new ApiError(400, "Il faut conserver au moins un profil.");
-    }
+      .get<{ role: Role }>(workspaceId, userId);
+    if (!target) return;
 
-    // Le contenu du profil supprimé est rattaché à un autre profil pour éviter
-    // que les tâches et commentaires ne disparaissent avec lui.
-    let replacementId = user.id;
-    if (profileId === user.id) {
-      const fallback = await db
-        .prepare(
-          `select user_id from workspace_members
-           where workspace_id = ? and user_id != ?
-           order by joined_at asc limit 1`,
-        )
-        .get<{ user_id: string }>(membership.workspace_id, profileId);
-      if (!fallback) {
-        throw new ApiError(400, "Il faut conserver au moins un profil.");
+    if (target.role === "owner") {
+      if (actorRole !== "owner") {
+        throw new ApiError(403, "Seul un propriétaire peut retirer un propriétaire.");
       }
-      replacementId = fallback.user_id;
+      await ensureAnotherOwner(workspaceId, userId);
     }
 
-    await deleteProfileWithFallback(profileId, replacementId);
-  },
-
-  async switchProfile(profileId: ID): Promise<void> {
-    await switchActiveProfile(profileId);
+    await getDb()
+      .prepare(
+        "delete from workspace_members where workspace_id = ? and user_id = ?",
+      )
+      .run(workspaceId, userId);
   },
 
   async listFriends(): Promise<FriendsOverview> {

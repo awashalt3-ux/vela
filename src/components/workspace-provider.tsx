@@ -10,30 +10,34 @@ import {
 import Link from "next/link";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { useWorkspaceQuery } from "@/lib/data/queries";
+import { useWorkspaceEvents } from "@/lib/data/events";
 import type {
   ID,
   Label,
   Member,
   Project,
-  Role,
   Status,
   Task,
   WorkspaceSnapshot,
 } from "@/lib/types";
-import { can as canRole, type Capability, cn } from "@/lib/utils";
+import { cn, can as canRole, type Capability } from "@/lib/utils";
 
 interface WorkspaceContextValue {
   snapshot: WorkspaceSnapshot;
   workspace: WorkspaceSnapshot["workspace"];
   currentUser: Member;
-  role: Role;
   projects: Project[];
   activeProjects: Project[];
   members: Member[];
   activeMembers: Member[];
   statuses: Status[];
   labels: Label[];
+  /** Tâches de premier niveau : sous-tâches exclues des listes et du Kanban. */
   tasks: Task[];
+  /** Toutes les tâches, sous-tâches comprises. */
+  allTasks: Task[];
+  subtasksFor: (taskId: ID) => Task[];
+  /** Permission calculée depuis le rôle dans cet espace. */
   can: (capability: Capability) => boolean;
   memberById: (id: ID | null | undefined) => Member | undefined;
   projectById: (id: ID | null | undefined) => Project | undefined;
@@ -95,6 +99,7 @@ export function WorkspaceProvider({
   children: ReactNode;
 }) {
   const { data, isPending, error, refetch } = useWorkspaceQuery(slug);
+  useWorkspaceEvents();
   const [taskId, setTaskId] = useState<string | null>(null);
   const [createTaskDefaults, setCreateTaskDefaults] =
     useState<NewTaskDefaults | null>(null);
@@ -130,11 +135,23 @@ export function WorkspaceProvider({
     );
     const statusMap = new Map(data.statuses.map((status) => [status.id, status]));
     const labelMap = new Map(data.labels.map((label) => [label.id, label]));
+    const subtasksByParent = new Map<string, Task[]>();
+    const rootTasks: Task[] = [];
+    for (const task of data.tasks) {
+      if (task.parentId) {
+        const siblings = subtasksByParent.get(task.parentId) ?? [];
+        siblings.push(task);
+        subtasksByParent.set(task.parentId, siblings);
+      } else {
+        rootTasks.push(task);
+      }
+    }
     const currentUser: Member =
       memberMap.get(data.currentUserId) ??
       data.members[0] ?? {
         id: data.currentUserId,
         name: "Membre",
+        username: null,
         email: "",
         title: "Membre",
         role: "viewer",
@@ -149,7 +166,6 @@ export function WorkspaceProvider({
       snapshot: data,
       workspace: data.workspace,
       currentUser,
-      role: currentUser?.role ?? "viewer",
       projects: data.projects,
       activeProjects: data.projects.filter(
         (project) => project.status !== "archived",
@@ -158,8 +174,10 @@ export function WorkspaceProvider({
       activeMembers: data.members.filter((member) => member.status === "active"),
       statuses: data.statuses,
       labels: data.labels,
-      tasks: data.tasks,
-      can: (capability) => canRole(currentUser?.role, capability),
+      tasks: rootTasks,
+      allTasks: data.tasks,
+      subtasksFor: (id) => subtasksByParent.get(id) ?? [],
+      can: (capability) => canRole(currentUser.role, capability),
       memberById: (id) => (id ? memberMap.get(id) : undefined),
       projectById: (id) => (id ? projectMap.get(id) : undefined),
       statusById: (id) => (id ? statusMap.get(id) : undefined),

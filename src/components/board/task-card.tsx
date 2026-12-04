@@ -9,6 +9,7 @@ import {
   Copy,
   Flag,
   Link2,
+  ListChecks,
   MessageSquare,
   MoreHorizontal,
   Paperclip,
@@ -61,14 +62,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 export function TaskCard({ task }: { task: Task }) {
-  const { snapshot, workspace, memberById, projectById, labelById, currentUser, can } =
+  const { workspace, memberById, projectById, labelById, currentUser, subtasksFor } =
     useWorkspace();
   const { openTask } = useWorkspaceUI();
   const updateTask = useUpdateTask();
   const deleteTask = useDeleteTask();
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const canWrite = can("task:write");
-  const canDelete = can("task:delete");
 
   const {
     attributes,
@@ -80,7 +79,6 @@ export function TaskCard({ task }: { task: Task }) {
   } = useSortable({
     id: task.id,
     data: { type: "task", statusId: task.statusId },
-    disabled: !canWrite,
   });
 
   const assignee = memberById(task.assigneeId);
@@ -88,12 +86,10 @@ export function TaskCard({ task }: { task: Task }) {
   const taskLabels = task.labelIds
     .map((id) => labelById(id))
     .filter(Boolean);
-  const commentCount = snapshot.comments.filter(
-    (comment) => comment.taskId === task.id,
-  ).length;
-  const attachmentCount = snapshot.attachments.filter(
-    (attachment) => attachment.taskId === task.id,
-  ).length;
+  const commentCount = task.commentCount;
+  const attachmentCount = task.attachmentCount;
+  const subtasks = subtasksFor(task.id);
+  const doneSubtasks = subtasks.filter((item) => item.completedAt).length;
   const overdue = isOverdue(task);
 
   const style = {
@@ -131,7 +127,7 @@ export function TaskCard({ task }: { task: Task }) {
           className={cn(
             "group relative rounded-[10px] border border-border bg-card px-2.5 py-2.5 shadow-card outline-none transition-[box-shadow,border-color,opacity] duration-150",
             "hover:border-border-strong hover:shadow-card-hover",
-            canWrite && "cursor-grab active:cursor-grabbing",
+            "cursor-grab active:cursor-grabbing",
             isDragging && "opacity-35",
             "focus-visible:ring-2 focus-visible:ring-ring/30",
           )}
@@ -171,64 +167,60 @@ export function TaskCard({ task }: { task: Task }) {
                     <Link2 />
                     Copier le lien
                   </DropdownMenuItem>
-                  {canWrite ? (
-                    <>
-                      <DropdownMenuSeparator />
-                      {task.assigneeId ? (
+                  <DropdownMenuSeparator />
+                  {task.assigneeId ? (
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        updateTask.mutate({
+                          taskId: task.id,
+                          assigneeId: null,
+                        })
+                      }
+                    >
+                      <UserPlus />
+                      Retirer l'assignation
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        updateTask.mutate({
+                          taskId: task.id,
+                          assigneeId: currentUser.id,
+                        });
+                        toast.success("Tâche assignée à vous");
+                      }}
+                    >
+                      <UserPlus />
+                      M'assigner la tâche
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <Flag />
+                      Priorité
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      {PRIORITIES.map((priority) => (
                         <DropdownMenuItem
+                          key={priority}
                           onSelect={() =>
                             updateTask.mutate({
                               taskId: task.id,
-                              assigneeId: null,
+                              priority,
                             })
                           }
                         >
-                          <UserPlus />
-                          Retirer l'assignation
+                          <PriorityIcon priority={priority} />
+                          <span className="flex-1">
+                            {PRIORITY_META[priority].label}
+                          </span>
+                          {priority === task.priority ? (
+                            <Check className="ml-auto size-3.5 text-primary" />
+                          ) : null}
                         </DropdownMenuItem>
-                      ) : (
-                        <DropdownMenuItem
-                          onSelect={() => {
-                            updateTask.mutate({
-                              taskId: task.id,
-                              assigneeId: currentUser.id,
-                            });
-                            toast.success("Tâche assignée à vous");
-                          }}
-                        >
-                          <UserPlus />
-                          M'assigner la tâche
-                        </DropdownMenuItem>
-                      )}
-                      <DropdownMenuSub>
-                        <DropdownMenuSubTrigger>
-                          <Flag />
-                          Priorité
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent>
-                          {PRIORITIES.map((priority) => (
-                            <DropdownMenuItem
-                              key={priority}
-                              onSelect={() =>
-                                updateTask.mutate({
-                                  taskId: task.id,
-                                  priority,
-                                })
-                              }
-                            >
-                              <PriorityIcon priority={priority} />
-                              <span className="flex-1">
-                                {PRIORITY_META[priority].label}
-                              </span>
-                              {priority === task.priority ? (
-                                <Check className="ml-auto size-3.5 text-primary" />
-                              ) : null}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                    </>
-                  ) : null}
+                      ))}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
@@ -274,6 +266,19 @@ export function TaskCard({ task }: { task: Task }) {
                 {commentCount}
               </span>
             ) : null}
+            {subtasks.length > 0 ? (
+              <span
+                className={cn(
+                  "flex items-center gap-1 text-[10px]",
+                  doneSubtasks === subtasks.length
+                    ? "text-success"
+                    : "text-subtle",
+                )}
+              >
+                <ListChecks className="size-3" strokeWidth={1.9} />
+                {doneSubtasks}/{subtasks.length}
+              </span>
+            ) : null}
             {attachmentCount > 0 ? (
               <span className="flex items-center gap-1 text-[10px] text-subtle">
                 <Paperclip className="size-3" strokeWidth={1.9} />
@@ -283,11 +288,11 @@ export function TaskCard({ task }: { task: Task }) {
             <span className="ml-auto">
               {assignee ? (
                 <UserAvatar member={assignee} size={20} />
-              ) : canWrite ? (
+              ) : (
                 <span className="flex size-[20px] items-center justify-center rounded-full border border-dashed border-border-strong text-subtle">
                   <UserRound className="size-2.5" />
                 </span>
-              ) : null}
+              )}
             </span>
           </div>
         </div>
@@ -306,45 +311,37 @@ export function TaskCard({ task }: { task: Task }) {
           <Link2 />
           Copier le lien
         </ContextMenuItem>
-        {canWrite ? (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              onSelect={() =>
-                updateTask.mutate({
-                  taskId: task.id,
-                  priority: "urgent",
-                })
-              }
-            >
-              <PriorityIcon priority="urgent" />
-              Marquer comme urgente
-            </ContextMenuItem>
-            <ContextMenuItem
-              onSelect={() =>
-                updateTask.mutate({
-                  taskId: task.id,
-                  assigneeId: currentUser.id,
-                })
-              }
-            >
-              <UserPlus />
-              M'assigner la tâche
-            </ContextMenuItem>
-          </>
-        ) : null}
-        {canDelete ? (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              destructive
-              onSelect={() => setDeleteOpen(true)}
-            >
-              <Trash2 />
-              Supprimer la tâche
-            </ContextMenuItem>
-          </>
-        ) : null}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() =>
+            updateTask.mutate({
+              taskId: task.id,
+              priority: "urgent",
+            })
+          }
+        >
+          <PriorityIcon priority="urgent" />
+          Marquer comme urgente
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() =>
+            updateTask.mutate({
+              taskId: task.id,
+              assigneeId: currentUser.id,
+            })
+          }
+        >
+          <UserPlus />
+          M'assigner la tâche
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          destructive
+          onSelect={() => setDeleteOpen(true)}
+        >
+          <Trash2 />
+          Supprimer la tâche
+        </ContextMenuItem>
       </ContextMenuContent>
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>

@@ -26,6 +26,7 @@ import {
   Flag,
   History,
   Link2,
+  ListChecks,
   Loader2,
   Lock,
   MessageSquare,
@@ -48,6 +49,7 @@ import type {
   ID,
   Priority,
   Status,
+  Task,
 } from "@/lib/types";
 import {
   useWorkspace,
@@ -60,6 +62,7 @@ import {
   useDeleteAttachment,
   useDeleteComment,
   useDeleteTask,
+  useTaskThreadsQuery,
   useUpdateTask,
 } from "@/lib/data/queries";
 import {
@@ -120,10 +123,10 @@ export function TaskDetailDialog() {
     activeMembers,
     statuses,
     labels,
-    can,
     memberById,
     projectById,
     labelById,
+    subtasksFor,
   } = useWorkspace();
   const { openTaskId, closeTask, openTask } = useWorkspaceUI();
 
@@ -133,16 +136,17 @@ export function TaskDetailDialog() {
   const assignee = task?.assigneeId ? memberById(task.assigneeId) : undefined;
   const creator = task ? memberById(task.createdById) : undefined;
 
-  const comments = task
-    ? snapshot.comments
-        .filter((comment) => comment.taskId === task.id)
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    : [];
-  const attachments = task
-    ? snapshot.attachments
-        .filter((attachment) => attachment.taskId === task.id)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    : [];
+  const threads = useTaskThreadsQuery(task?.id ?? null);
+  const comments = task ? (threads.data?.comments ?? []) : [];
+  const attachments = task ? (threads.data?.attachments ?? []) : [];
+  const subtasks = task ? subtasksFor(task.id) : [];
+  const doneSubtasks = subtasks.filter((item) => item.completedAt).length;
+  const completedStatusId = statuses.find(
+    (item) => item.category === "completed",
+  )?.id;
+  const openStatusId =
+    statuses.find((item) => item.category === "unstarted")?.id ??
+    statuses[0]?.id;
   const activities = task
     ? snapshot.activities
         .filter((activity) => activity.taskId === task.id)
@@ -161,6 +165,7 @@ export function TaskDetailDialog() {
   const [editingDescription, setEditingDescription] = useState(false);
   const [draftDescription, setDraftDescription] = useState("");
   const [commentBody, setCommentBody] = useState("");
+  const [subtaskTitle, setSubtaskTitle] = useState("");
   const [tab, setTab] = useState<"comments" | "activity">("comments");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -168,10 +173,6 @@ export function TaskDetailDialog() {
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const canWrite = can("task:write");
-  const canDeleteTask = can("task:delete");
-  const canComment = can("comment:write");
 
   useEffect(() => {
     setTitle(task?.title ?? "");
@@ -191,9 +192,17 @@ export function TaskDetailDialog() {
 
   if (!task || !project) return null;
 
+  // Copie locale pour que le type reste défini à l'intérieur des fermetures.
+  const activeTask = task;
+
   function patch(patchValue: Parameters<typeof updateTask.mutate>[0]) {
-    if (!canWrite) return;
-    updateTask.mutate(patchValue);
+    // L'horodatage n'est ajouté que pour la tâche affichée : les sous-tâches
+    // modifiées depuis ce panneau ne portent pas la version du parent.
+    updateTask.mutate(
+      patchValue.taskId === activeTask.id
+        ? { ...patchValue, expectedUpdatedAt: activeTask.updatedAt }
+        : patchValue,
+    );
   }
 
   function saveTitle() {
@@ -217,13 +226,35 @@ export function TaskDetailDialog() {
   }
 
   function submitComment() {
-    if (!task || !canComment || !commentBody.trim() || addComment.isPending) {
-      return;
-    }
+    if (!task || !commentBody.trim() || addComment.isPending) return;
     addComment.mutate(
       { taskId: task.id, body: commentBody },
       { onSuccess: () => setCommentBody("") },
     );
+  }
+
+  function toggleSubtask(subtask: Task, done: boolean) {
+    const target = done ? completedStatusId : openStatusId;
+    if (!target) return;
+    patch({ taskId: subtask.id, statusId: target });
+  }
+
+  async function addSubtask(event: React.FormEvent) {
+    event.preventDefault();
+    const title = subtaskTitle.trim();
+    if (!task || !title || !openStatusId) return;
+    try {
+      await createTask.mutateAsync({
+        projectId: task.projectId,
+        parentId: task.id,
+        title,
+        statusId: openStatusId,
+        priority: "none",
+      });
+      setSubtaskTitle("");
+    } catch {
+      // Erreur signalée globalement.
+    }
   }
 
   function handleFile(file?: File | null) {
@@ -243,7 +274,7 @@ export function TaskDetailDialog() {
   }
 
   async function duplicateTask() {
-    if (!task || !can("task:write")) return;
+    if (!task) return;
     try {
       const copy = await createTask.mutateAsync({
         projectId: task.projectId,
@@ -332,14 +363,12 @@ export function TaskDetailDialog() {
                     <Copy />
                     Copier le lien
                   </DropdownMenuItem>
-                  {canWrite ? (
-                    <DropdownMenuItem
-                      onSelect={() => void duplicateTask()}
-                    >
-                      <Copy />
-                      Dupliquer la tâche
-                    </DropdownMenuItem>
-                  ) : null}
+                  <DropdownMenuItem
+                    onSelect={() => void duplicateTask()}
+                  >
+                    <Copy />
+                    Dupliquer la tâche
+                  </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => {
                       closeTask();
@@ -351,18 +380,14 @@ export function TaskDetailDialog() {
                     <ExternalLink />
                     Ouvrir le projet
                   </DropdownMenuItem>
-                  {canDeleteTask ? (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        destructive
-                        onSelect={() => setDeleteOpen(true)}
-                      >
-                        <Trash2 />
-                        Supprimer la tâche
-                      </DropdownMenuItem>
-                    </>
-                  ) : null}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    destructive
+                    onSelect={() => setDeleteOpen(true)}
+                  >
+                    <Trash2 />
+                    Supprimer la tâche
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
               <span className="mx-1 h-4 w-px bg-border" />
@@ -402,11 +427,9 @@ export function TaskDetailDialog() {
                       event.currentTarget.blur();
                     }
                   }}
-                  readOnly={!canWrite}
                   className={cn(
                     "w-full resize-none overflow-hidden border-0 bg-transparent text-[21px] font-semibold leading-[1.35] tracking-[-0.022em] text-foreground outline-none",
-                    canWrite &&
-                      "rounded-md transition-colors focus:bg-surface/60",
+                    "rounded-md transition-colors focus:bg-surface/60",
                   )}
                   aria-label="Titre de la tâche"
                 />
@@ -471,20 +494,18 @@ export function TaskDetailDialog() {
                           {task.description}
                         </ReactMarkdown>
                       </div>
-                      {canWrite ? (
-                        <button
-                          onClick={() => {
-                            setDraftDescription(task.description);
-                            setEditingDescription(true);
-                          }}
-                          className="absolute -right-1 -top-1 flex size-7 items-center justify-center rounded-md bg-card/90 text-subtle opacity-0 shadow-card transition group-hover:opacity-100 hover:text-foreground"
-                          aria-label="Modifier la description"
-                        >
-                          <Pencil className="size-3.5" />
-                        </button>
-                      ) : null}
+                      <button
+                        onClick={() => {
+                          setDraftDescription(task.description);
+                          setEditingDescription(true);
+                        }}
+                        className="absolute -right-1 -top-1 flex size-7 items-center justify-center rounded-md bg-card/90 text-subtle opacity-0 shadow-card transition group-hover:opacity-100 hover:text-foreground"
+                        aria-label="Modifier la description"
+                      >
+                        <Pencil className="size-3.5" />
+                      </button>
                     </div>
-                  ) : canWrite ? (
+                  ) : (
                     <button
                       onClick={() => {
                         setDraftDescription("");
@@ -494,8 +515,6 @@ export function TaskDetailDialog() {
                     >
                       Ajouter une description…
                     </button>
-                  ) : (
-                    <p className="text-[12px] text-subtle">Aucune description.</p>
                   )}
                 </div>
 
@@ -510,19 +529,17 @@ export function TaskDetailDialog() {
                         </span>
                       ) : null}
                     </h3>
-                    {canWrite ? (
-                      <button
-                        onClick={() => fileInputRef.current?.click()}
-                        className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-muted-foreground transition hover:bg-surface-hover hover:text-foreground"
-                      >
-                        {addAttachment.isPending ? (
-                          <Loader2 className="size-3 animate-spin" />
-                        ) : (
-                          <Upload className="size-3" />
-                        )}
-                        Ajouter
-                      </button>
-                    ) : null}
+                    <button
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-muted-foreground transition hover:bg-surface-hover hover:text-foreground"
+                    >
+                      {addAttachment.isPending ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Upload className="size-3" />
+                      )}
+                      Ajouter
+                    </button>
                   </div>
 
                   <input
@@ -537,13 +554,11 @@ export function TaskDetailDialog() {
 
                   <div
                     onDragOver={(event) => {
-                      if (!canWrite) return;
                       event.preventDefault();
                       setDragging(true);
                     }}
                     onDragLeave={() => setDragging(false)}
                     onDrop={(event) => {
-                      if (!canWrite) return;
                       event.preventDefault();
                       setDragging(false);
                       handleFile(event.dataTransfer.files?.[0]);
@@ -557,12 +572,10 @@ export function TaskDetailDialog() {
                     {attachments.length === 0 ? (
                       <button
                         type="button"
-                        onClick={() =>
-                          canWrite && fileInputRef.current?.click()
-                        }
+                        onClick={() => fileInputRef.current?.click()}
                         className={cn(
                           "flex w-full items-center gap-2 rounded-lg border border-dashed border-border-strong px-3 py-3 text-left text-[11.5px] text-subtle transition",
-                          canWrite && "hover:border-border-hover hover:bg-surface/60",
+                          "hover:border-border-hover hover:bg-surface/60",
                         )}
                       >
                         <Paperclip className="size-3.5" />
@@ -574,7 +587,6 @@ export function TaskDetailDialog() {
                           <AttachmentCard
                             key={attachment.id}
                             attachment={attachment}
-                            canEdit={canWrite}
                             onDelete={() =>
                               deleteAttachment.mutate(attachment.id, {
                                 onSuccess: () =>
@@ -584,6 +596,66 @@ export function TaskDetailDialog() {
                           />
                         ))}
                       </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-7">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
+                      <ListChecks className="size-3.5 text-subtle" strokeWidth={1.9} />
+                      Sous-tâches
+                      {subtasks.length ? (
+                        <span className="font-normal tabular-nums text-subtle">
+                          {doneSubtasks}/{subtasks.length}
+                        </span>
+                      ) : null}
+                    </h3>
+                  </div>
+
+                  <div className="mt-2 flex flex-col">
+                    {subtasks.map((subtask) => (
+                      <div
+                        key={subtask.id}
+                        className="group flex items-center gap-2 rounded-md px-1 py-1.5 transition hover:bg-surface/70"
+                      >
+                        <Checkbox
+                          checked={Boolean(subtask.completedAt)}
+                          onCheckedChange={(checked) =>
+                            toggleSubtask(subtask, checked === true)
+                          }
+                          aria-label={`Terminer ${subtask.title}`}
+                        />
+                        <button
+                          onClick={() => openTask(subtask.id)}
+                          className={cn(
+                            "min-w-0 flex-1 truncate text-left text-[12px]",
+                            subtask.completedAt
+                              ? "text-muted-foreground line-through"
+                              : "text-foreground",
+                          )}
+                        >
+                          {subtask.title}
+                        </button>
+                        <span className="shrink-0 font-mono text-[9.5px] text-subtle">
+                          {subtask.identifier}
+                        </span>
+                      </div>
+                    ))}
+
+                    {task.parentId ? null : (
+                      <form
+                        onSubmit={addSubtask}
+                        className="mt-1 flex items-center gap-2 px-1"
+                      >
+                        <Plus className="size-3 shrink-0 text-subtle" />
+                        <input
+                          value={subtaskTitle}
+                          onChange={(event) => setSubtaskTitle(event.target.value)}
+                          placeholder="Ajouter une sous-tâche…"
+                          className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 text-[12px] outline-none transition hover:border-border focus-visible:border-primary/50 focus-visible:bg-card"
+                        />
+                      </form>
                     )}
                   </div>
                 </div>
@@ -646,10 +718,6 @@ export function TaskDetailDialog() {
                           <CommentRow
                             key={comment.id}
                             comment={comment}
-                            canDelete={
-                              comment.authorId === currentUser.id ||
-                              canDeleteTask
-                            }
                             onDelete={() =>
                               deleteComment.mutate(comment.id, {
                                 onSuccess: () =>
@@ -671,61 +739,53 @@ export function TaskDetailDialog() {
                       </div>
                     )}
 
-                    {canComment ? (
-                      <div className="mt-4 flex gap-2.5">
-                        <UserAvatar member={currentUser} size={25} className="mt-0.5" />
-                        <div className="min-w-0 flex-1 rounded-lg border border-border-strong bg-card transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-ring/15">
-                          <textarea
-                            value={commentBody}
-                            onChange={(event) =>
-                              setCommentBody(event.target.value)
+                    <div className="mt-4 flex gap-2.5">
+                      <UserAvatar member={currentUser} size={25} className="mt-0.5" />
+                      <div className="min-w-0 flex-1 rounded-lg border border-border-strong bg-card transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-ring/15">
+                        <textarea
+                          value={commentBody}
+                          onChange={(event) =>
+                            setCommentBody(event.target.value)
+                          }
+                          onKeyDown={(event) => {
+                            if (
+                              (event.metaKey || event.ctrlKey) &&
+                              event.key === "Enter"
+                            ) {
+                              event.preventDefault();
+                              submitComment();
                             }
-                            onKeyDown={(event) => {
-                              if (
-                                (event.metaKey || event.ctrlKey) &&
-                                event.key === "Enter"
-                              ) {
-                                event.preventDefault();
-                                submitComment();
-                              }
-                            }}
-                            rows={2}
-                            placeholder="Écrire un commentaire… Utilisez @ pour mentionner."
-                            className="min-h-[54px] w-full resize-none border-0 bg-transparent px-3 py-2 text-[12.5px] leading-relaxed outline-none placeholder:text-subtle"
-                          />
-                          <div className="flex items-center justify-between border-t border-border/70 px-2.5 py-1.5">
-                            <div className="flex items-center gap-2 text-[10px] text-subtle">
-                              <span className="flex items-center gap-1">
-                                <AtSign className="size-3" />
-                                mentionner
-                              </span>
-                              <span className="text-subtle/40">·</span>
-                              <span>⌘ + Entrée</span>
-                            </div>
-                            <Button
-                              size="xs"
-                              onClick={submitComment}
-                              disabled={
-                                !commentBody.trim() || addComment.isPending
-                              }
-                            >
-                              {addComment.isPending ? (
-                                <Loader2 className="size-3 animate-spin" />
-                              ) : (
-                                <Send className="size-3" />
-                              )}
-                              Commenter
-                            </Button>
+                          }}
+                          rows={2}
+                          placeholder="Écrire un commentaire… Utilisez @ pour mentionner."
+                          className="min-h-[54px] w-full resize-none border-0 bg-transparent px-3 py-2 text-[12.5px] leading-relaxed outline-none placeholder:text-subtle"
+                        />
+                        <div className="flex items-center justify-between border-t border-border/70 px-2.5 py-1.5">
+                          <div className="flex items-center gap-2 text-[10px] text-subtle">
+                            <span className="flex items-center gap-1">
+                              <AtSign className="size-3" />
+                              mentionner
+                            </span>
+                            <span className="text-subtle/40">·</span>
+                            <span>⌘ + Entrée</span>
                           </div>
+                          <Button
+                            size="xs"
+                            onClick={submitComment}
+                            disabled={
+                              !commentBody.trim() || addComment.isPending
+                            }
+                          >
+                            {addComment.isPending ? (
+                              <Loader2 className="size-3 animate-spin" />
+                            ) : (
+                              <Send className="size-3" />
+                            )}
+                            Commenter
+                          </Button>
                         </div>
                       </div>
-                    ) : (
-                      <div className="mt-4 flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-[11.5px] text-muted-foreground">
-                        <Lock className="size-3.5 shrink-0" />
-                        Votre rôle vous permet uniquement de consulter cette
-                        tâche.
-                      </div>
-                    )}
+                    </div>
                   </div>
                 ) : (
                   <div className="mt-4">
@@ -760,158 +820,130 @@ export function TaskDetailDialog() {
                 <h3 className="text-[10.5px] font-medium uppercase tracking-[0.07em] text-subtle">
                   Propriétés
                 </h3>
-                {!canWrite ? (
-                  <span className="flex items-center gap-1 text-[10px] text-subtle">
-                    <Lock className="size-3" />
-                    lecture seule
-                  </span>
-                ) : null}
               </div>
 
               <div className="flex flex-col gap-0.5">
                 <PropertyRow label="Statut">
-                  {canWrite ? (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button className={propertyButtonClass}>
-                          <StatusIcon status={status} />
-                          <span className="truncate">
-                            {status?.name ?? "Sans statut"}
-                          </span>
-                          <ChevronDown className="ml-auto size-3 text-subtle opacity-0 transition group-hover:opacity-100" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-[210px]">
-                        <DropdownMenuLabel>Statut</DropdownMenuLabel>
-                        {statuses.map((item) => (
-                          <DropdownMenuItem
-                            key={item.id}
-                            onSelect={() =>
-                              patch({ taskId: task.id, statusId: item.id })
-                            }
-                          >
-                            <StatusIcon status={item} />
-                            <span className="flex-1">{item.name}</span>
-                            {item.id === task.statusId ? (
-                              <Check className="ml-auto size-3.5 text-primary" />
-                            ) : null}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ) : (
-                    <span className={propertyValueClass}>
-                      <StatusIcon status={status} />
-                      {status?.name}
-                    </span>
-                  )}
-                </PropertyRow>
-
-                <PropertyRow label="Assigné">
-                  {canWrite ? (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button className={propertyButtonClass}>
-                          <UserAvatar member={assignee} size={18} />
-                          <span className="truncate">
-                            {assignee?.name ?? "Non assigné"}
-                          </span>
-                          <ChevronDown className="ml-auto size-3 text-subtle opacity-0 transition group-hover:opacity-100" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-[220px]">
-                        <DropdownMenuLabel>Assigner à</DropdownMenuLabel>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button className={propertyButtonClass}>
+                        <StatusIcon status={status} />
+                        <span className="truncate">
+                          {status?.name ?? "Sans statut"}
+                        </span>
+                        <ChevronDown className="ml-auto size-3 text-subtle opacity-0 transition group-hover:opacity-100" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-[210px]">
+                      <DropdownMenuLabel>Statut</DropdownMenuLabel>
+                      {statuses.map((item) => (
                         <DropdownMenuItem
+                          key={item.id}
                           onSelect={() =>
-                            patch({ taskId: task.id, assigneeId: null })
+                            patch({ taskId: task.id, statusId: item.id })
                           }
                         >
-                          <span className="flex size-[18px] items-center justify-center rounded-full border border-dashed border-border-strong">
-                            <UserPlus className="size-2.5 text-subtle" />
-                          </span>
-                          <span className="flex-1">Non assigné</span>
-                          {!task.assigneeId ? (
+                          <StatusIcon status={item} />
+                          <span className="flex-1">{item.name}</span>
+                          {item.id === task.statusId ? (
                             <Check className="ml-auto size-3.5 text-primary" />
                           ) : null}
                         </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        {activeMembers.map((member) => (
-                          <DropdownMenuItem
-                            key={member.id}
-                            onSelect={() =>
-                              patch({
-                                taskId: task.id,
-                                assigneeId: member.id,
-                              })
-                            }
-                          >
-                            <UserAvatar member={member} size={20} />
-                            <span className="flex-1 truncate">
-                              {member.name}
-                            </span>
-                            {member.id === task.assigneeId ? (
-                              <Check className="ml-auto size-3.5 text-primary" />
-                            ) : null}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ) : (
-                    <span className={propertyValueClass}>
-                      <UserAvatar member={assignee} size={18} />
-                      {assignee?.name ?? "Non assigné"}
-                    </span>
-                  )}
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </PropertyRow>
+
+                <PropertyRow label="Assigné">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button className={propertyButtonClass}>
+                        <UserAvatar member={assignee} size={18} />
+                        <span className="truncate">
+                          {assignee?.name ?? "Non assigné"}
+                        </span>
+                        <ChevronDown className="ml-auto size-3 text-subtle opacity-0 transition group-hover:opacity-100" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-[220px]">
+                      <DropdownMenuLabel>Assigner à</DropdownMenuLabel>
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          patch({ taskId: task.id, assigneeId: null })
+                        }
+                      >
+                        <span className="flex size-[18px] items-center justify-center rounded-full border border-dashed border-border-strong">
+                          <UserPlus className="size-2.5 text-subtle" />
+                        </span>
+                        <span className="flex-1">Non assigné</span>
+                        {!task.assigneeId ? (
+                          <Check className="ml-auto size-3.5 text-primary" />
+                        ) : null}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      {activeMembers.map((member) => (
+                        <DropdownMenuItem
+                          key={member.id}
+                          onSelect={() =>
+                            patch({
+                              taskId: task.id,
+                              assigneeId: member.id,
+                            })
+                          }
+                        >
+                          <UserAvatar member={member} size={20} />
+                          <span className="flex-1 truncate">
+                            {member.name}
+                          </span>
+                          {member.id === task.assigneeId ? (
+                            <Check className="ml-auto size-3.5 text-primary" />
+                          ) : null}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </PropertyRow>
 
                 <PropertyRow label="Priorité">
-                  {canWrite ? (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button className={propertyButtonClass}>
-                          <PriorityIcon priority={task.priority} />
-                          <span className="truncate">
-                            {PRIORITY_META[task.priority].label}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button className={propertyButtonClass}>
+                        <PriorityIcon priority={task.priority} />
+                        <span className="truncate">
+                          {PRIORITY_META[task.priority].label}
+                        </span>
+                        <ChevronDown className="ml-auto size-3 text-subtle opacity-0 transition group-hover:opacity-100" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-[190px]">
+                      <DropdownMenuLabel>Priorité</DropdownMenuLabel>
+                      {PRIORITIES.map((priority) => (
+                        <DropdownMenuItem
+                          key={priority}
+                          onSelect={() =>
+                            patch({
+                              taskId: task.id,
+                              priority: priority as Priority,
+                            })
+                          }
+                        >
+                          <PriorityIcon priority={priority} />
+                          <span className="flex-1">
+                            {PRIORITY_META[priority].label}
                           </span>
-                          <ChevronDown className="ml-auto size-3 text-subtle opacity-0 transition group-hover:opacity-100" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-[190px]">
-                        <DropdownMenuLabel>Priorité</DropdownMenuLabel>
-                        {PRIORITIES.map((priority) => (
-                          <DropdownMenuItem
-                            key={priority}
-                            onSelect={() =>
-                              patch({
-                                taskId: task.id,
-                                priority: priority as Priority,
-                              })
-                            }
-                          >
-                            <PriorityIcon priority={priority} />
-                            <span className="flex-1">
-                              {PRIORITY_META[priority].label}
-                            </span>
-                            {priority === task.priority ? (
-                              <Check className="ml-auto size-3.5 text-primary" />
-                            ) : null}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ) : (
-                    <span className={propertyValueClass}>
-                      <PriorityIcon priority={task.priority} />
-                      {PRIORITY_META[task.priority].label}
-                    </span>
-                  )}
+                          {priority === task.priority ? (
+                            <Check className="ml-auto size-3.5 text-primary" />
+                          ) : null}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </PropertyRow>
 
                 <PropertyRow label="Échéance">
                   <DueDateProperty
                     taskId={task.id}
                     dueDate={task.dueDate}
-                    canWrite={canWrite}
                     onPatch={(value) =>
                       patch({ taskId: task.id, dueDate: value })
                     }
@@ -921,7 +953,6 @@ export function TaskDetailDialog() {
                 <PropertyRow label="Libellés">
                   <LabelProperty
                     taskLabelIds={task.labelIds}
-                    canWrite={canWrite}
                     onToggle={(labelId) => {
                       const next = task.labelIds.includes(labelId)
                         ? task.labelIds.filter((id) => id !== labelId)
@@ -1039,28 +1070,15 @@ function PropertyRow({
 function DueDateProperty({
   taskId,
   dueDate,
-  canWrite,
   onPatch,
 }: {
   taskId: ID;
   dueDate?: string | null;
-  canWrite: boolean;
   onPatch: (value: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const overdue = dueDate ? isOverdue({ dueDate, completedAt: null }) : false;
   const display = dueDate ? formatDueDate(dueDate) : "Aucune échéance";
-
-  if (!canWrite) {
-    return (
-      <span className={propertyValueClass}>
-        <CalendarDays
-          className={cn("size-3.5", overdue ? "text-danger" : "text-subtle")}
-        />
-        <span className={overdue ? "text-danger" : undefined}>{display}</span>
-      </span>
-    );
-  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -1121,11 +1139,9 @@ function DueDateProperty({
 
 function LabelProperty({
   taskLabelIds,
-  canWrite,
   onToggle,
 }: {
   taskLabelIds: string[];
-  canWrite: boolean;
   onToggle: (labelId: string) => void;
 }) {
   const { labels } = useWorkspace();
@@ -1142,8 +1158,6 @@ function LabelProperty({
       )}
     </span>
   );
-
-  if (!canWrite) return <span className={propertyValueClass}>{content}</span>;
 
   return (
     <Popover>
@@ -1183,11 +1197,9 @@ function LabelProperty({
 
 function CommentRow({
   comment,
-  canDelete,
   onDelete,
 }: {
   comment: Comment;
-  canDelete: boolean;
   onDelete: () => void;
 }) {
   const { memberById } = useWorkspace();
@@ -1209,7 +1221,7 @@ function CommentRow({
           <span className="text-[10.5px] text-subtle">
             {formatRelativeTime(comment.createdAt)}
           </span>
-          {canDelete && hovered ? (
+          {hovered ? (
             <button
               onClick={onDelete}
               className="ml-auto flex size-5 items-center justify-center rounded text-subtle transition hover:bg-danger-soft hover:text-danger"
@@ -1229,11 +1241,9 @@ function CommentRow({
 
 function AttachmentCard({
   attachment,
-  canEdit,
   onDelete,
 }: {
   attachment: Attachment;
-  canEdit: boolean;
   onDelete: () => void;
 }) {
   const { memberById } = useWorkspace();
@@ -1296,15 +1306,13 @@ function AttachmentCard({
             <Download className="size-3" />
           </button>
         )}
-        {canEdit ? (
-          <button
-            onClick={onDelete}
-            className="flex size-6 items-center justify-center rounded text-subtle transition hover:bg-danger-soft hover:text-danger"
-            aria-label="Supprimer la pièce jointe"
-          >
-            <Trash2 className="size-3" />
-          </button>
-        ) : null}
+        <button
+          onClick={onDelete}
+          className="flex size-6 items-center justify-center rounded text-subtle transition hover:bg-danger-soft hover:text-danger"
+          aria-label="Supprimer la pièce jointe"
+        >
+          <Trash2 className="size-3" />
+        </button>
       </div>
     </div>
   );
