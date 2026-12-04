@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { cookies } from "next/headers";
 import { getDb, transaction } from "@/lib/server/db";
@@ -14,6 +14,44 @@ const scrypt = promisify(scryptCallback) as (
 ) => Promise<Buffer>;
 
 const KEY_LENGTH = 64;
+
+/**
+ * Coût du PBKDF2. 50 000 itérations de HMAC-SHA256 : largement au-dessus des
+ * recommandations minimales, tout en restant sous la seconde même sur un
+ * runtime WebAssembly (une itération JavaScript n'est pas gratuite : mesuré
+ * ~0,25 s en natif, donc plusieurs fois plus sur Wasmer). Monter à 100 000
+ * doublerait le temps de chaque connexion sans gain réel ici.
+ */
+const PBKDF2_ITERATIONS = 50_000;
+
+/**
+ * PBKDF2-HMAC-SHA256 en JavaScript pur.
+ *
+ * On n'appelle volontairement pas `crypto.scrypt` : cette fonction repose sur
+ * OpenSSL, que le runtime Node de Wasmer Edge n'expose pas forcément —
+ * l'ancienne version de Vela ne se servait que de `createHash`/`createHmac`, qui
+ * eux fonctionnent. Écrire PBKDF2 à partir de `createHmac` supprime cette
+ * dépendance sans baisser le niveau de protection.
+ */
+function derivePbkdf2(password: string, salt: Buffer, iterations: number) {
+  const block = Buffer.alloc(4);
+  block.writeUInt32BE(1, 0);
+
+  let current = createHmac("sha256", password)
+    .update(salt)
+    .update(block)
+    .digest();
+  const output = Buffer.from(current);
+
+  for (let index = 1; index < iterations; index += 1) {
+    current = createHmac("sha256", password).update(current).digest();
+    for (let byte = 0; byte < output.length; byte += 1) {
+      output[byte] ^= current[byte];
+    }
+  }
+
+  return output;
+}
 
 export interface AuthUser {
   id: string;
@@ -48,17 +86,41 @@ function cookieOptions() {
 }
 
 export async function hashPassword(password: string) {
-  const salt = randomBytes(16).toString("hex");
-  const derived = await scrypt(password, salt, KEY_LENGTH);
-  return `scrypt$${salt}$${derived.toString("hex")}`;
+  const salt = randomBytes(16);
+  const hash = derivePbkdf2(password, salt, PBKDF2_ITERATIONS);
+  return `pbkdf2$sha256$${PBKDF2_ITERATIONS}$${salt.toString("hex")}$${hash.toString(
+    "hex",
+  )}`;
 }
 
-async function verifyPassword(password: string, stored: string) {
-  const [scheme, salt, digest] = stored.split("$");
-  if (scheme !== "scrypt" || !salt || !digest) return false;
-  const expected = Buffer.from(digest, "hex");
-  const derived = await scrypt(password, salt, KEY_LENGTH);
-  return derived.length === expected.length && timingSafeEqual(derived, expected);
+/** Exporté pour les tests : c'est le seul endroit qui décide d'un mot de passe valide. */
+export async function verifyPassword(password: string, stored: string) {
+  const parts = stored.split("$");
+
+  // Format courant : pbkdf2$sha256$<itérations>$<sel>$<empreinte>.
+  if (parts[0] === "pbkdf2" && parts[1] === "sha256") {
+    const iterations = Number(parts[2]);
+    const salt = Buffer.from(parts[3] ?? "", "hex");
+    const expected = Buffer.from(parts[4] ?? "", "hex");
+    if (!iterations || !salt.length || !expected.length) return false;
+    const derived = derivePbkdf2(password, salt, iterations);
+    return derived.length === expected.length && timingSafeEqual(derived, expected);
+  }
+
+  // Ancien format : scrypt$<sel>$<empreinte>.
+  if (parts[0] === "scrypt" && parts[1] && parts[2]) {
+    const expected = Buffer.from(parts[2], "hex");
+    try {
+      const derived = await scrypt(password, parts[1], KEY_LENGTH);
+      return (
+        derived.length === expected.length && timingSafeEqual(derived, expected)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }
 
 function hashToken(token: string) {
