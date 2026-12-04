@@ -36,7 +36,13 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   devIndicators: false,
-  serverExternalPackages: ["pg", "@electric-sql/pglite"],
+  // `pg` doit être EMBARQUÉ dans le bundle serveur : les packages listés ici
+  // sont émis comme modules externes sous un nom haché (pg-<hash>), et le
+  // packager de Wasmer Edge ne livre pas node_modules — le pilote était alors
+  // introuvable au premier accès base (« Cannot find package
+  // 'pg-587764f78a6c7a9c' »). PGlite reste externe : il n'est utilisé qu'en
+  // local et charge ses fichiers .wasm depuis node_modules.
+  serverExternalPackages: ["@electric-sql/pglite"],
   // La base locale PGlite et l'ancienne base SQLite ne doivent jamais être
   // embarquées dans un déploiement.
   outputFileTracingExcludes: {
